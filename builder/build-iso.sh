@@ -9,9 +9,9 @@ root=/work/root
 iso=/work/iso
 name=tern-$version-t100ta.iso
 
-# The console colours and cursor setting the installed system boots with, so the live
-# session's text screens look the same.
-vt=$(grep -o 'vt\.[a-z_]*=[^ "]*' "$root/etc/default/grub" | tr '\n' ' ')
+# The same kernel options the installed system starts with: hardware fixes, console colours.
+# shellcheck source=../rootfs/etc/default/grub
+. "$root/etc/default/grub"
 
 rm -rf "${iso:?}"
 mkdir -p "$iso/live" "$iso/boot/grub/themes" "$iso/EFI/BOOT"
@@ -36,10 +36,10 @@ terminal_output gfxterm
 set theme=(\$root)/boot/grub/themes/tern/theme.txt
 set timeout=6
 set default=0
-set opts="boot=live quiet splash loglevel=3 udev.log_level=3 ${vt% }"
+set opts="boot=live $GRUB_CMDLINE_LINUX $GRUB_CMDLINE_LINUX_DEFAULT"
 menuentry "Start Tern" { linux /live/vmlinuz \$opts; initrd /live/initrd.img; }
 menuentry "Start Tern, freeze protection on" { linux /live/vmlinuz \$opts intel_idle.max_cstate=1; initrd /live/initrd.img; }
-menuentry "Start Tern, basic graphics" { linux /live/vmlinuz boot=live nomodeset tern.safe; initrd /live/initrd.img; }
+menuentry "Start Tern, basic graphics" { linux /live/vmlinuz boot=live $GRUB_CMDLINE_LINUX nomodeset tern.safe; initrd /live/initrd.img; }
 menuentry "Tablet setup (BIOS)" { fwsetup; }
 EOF
 
