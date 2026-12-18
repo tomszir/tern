@@ -4,7 +4,8 @@
 
 It splits new windows along the longer side, switches tablet mode when the keyboard dock comes or
 goes (`tern tablet` and SIGUSR1 ask it to look again), turns the screen with the accelerometer in
-tablet mode, keeps touch mapped to the built-in screen and warns when the battery runs low.
+tablet mode, keeps touch mapped to the built-in screen and warns when the battery runs low. It also
+keeps a virtual keyboard ready, so `tern press` (Super+C and Super+V) types without a wait.
 """
 
 import contextlib
@@ -19,7 +20,7 @@ import sys
 import time
 
 sys.path.insert(0, "/usr/lib/tern")
-from ternlib import RUNTIME, Sway, builtin_output
+from ternlib import KEYS, PRESS_FIFO, RUNTIME, Sway, VirtualKeyboard, builtin_output
 
 DOCKS = {("0b05", "17e0"), ("0b05", "1807"), ("0b05", "8502")}  # T100TA, T100TAF, T100 Chi
 TURN = {"normal": "normal", "left-up": "270", "right-up": "90", "bottom-up": "180"}
@@ -55,6 +56,24 @@ class Daemon:
         # SIGUSR1 means "look at tablet mode again"; the wake-up pipe gets select() to notice it.
         signal.set_wakeup_fd(self.wake_w)
         signal.signal(signal.SIGUSR1, lambda *_: None)
+        self.keyboard, self.presses = self.open_keyboard()
+
+    def open_keyboard(self):
+        """The keyboard `tern press` types on, and the pipe it sends combinations down."""
+        try:
+            keyboard = VirtualKeyboard()
+        except OSError:
+            # No access until the udev rule has been applied at a start-up; tern press then makes its own.
+            return None, None
+        with contextlib.suppress(FileExistsError):
+            os.mkfifo(PRESS_FIFO, 0o600)
+        # Read-write, so the pipe never looks closed between one sender and the next.
+        return keyboard, os.open(PRESS_FIFO, os.O_RDWR | os.O_NONBLOCK)
+
+    def press(self):
+        for combo in os.read(self.presses, 4096).decode(errors="replace").split():
+            if all(key in KEYS for key in combo.split("+")):
+                self.keyboard.press(combo)
 
     def tile(self):
         """Split the focused window along its longer side, so windows spiral inwards."""
@@ -185,8 +204,12 @@ class Daemon:
         tile_at = None
         while True:
             fds = [self.events, self.wake_r] + ([self.sensor.stdout] if self.sensor else [])
+            if self.presses is not None:
+                fds.append(self.presses)
             timeout = max(0, min(next_battery, tile_at or next_battery) - time.monotonic())
             ready, _, _ = select.select(fds, [], [], timeout)
+            if self.presses in ready:
+                self.press()
             if self.wake_r in ready:
                 os.read(self.wake_r, 64)
                 self.sync()

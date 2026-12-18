@@ -36,6 +36,7 @@ If it stops at "Loading initial ramdisk", turn it off, undock the keyboard, star
 | Super + Enter | Terminal |
 | Super + W | Close window |
 | Super + 1 to 9 | Workspaces |
+| Super + C, Super + V | Copy and paste, in any app (terminals too) |
 | Super + Escape | Power panel |
 | Super + Ctrl + T | Theme |
 | Super + K | All shortcuts |
