@@ -1,0 +1,36 @@
+name: Something is broken
+description: Tern does something wrong on the tablet or in the VM.
+labels: [bug, triage]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`cat /usr/share/tern/version`, or the image you started from."
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - T100TA, installed
+        - T100TA, from the USB stick
+        - The VM
+        - Another machine
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "Anything relevant from `journalctl -b`, or a screenshot."
+      render: text

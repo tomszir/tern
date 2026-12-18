@@ -1,0 +1,16 @@
+name: Idea
+description: Something Tern could do, or do better.
+labels: [enhancement, triage]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you would like
+      description: The problem first, then the change you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: cost
+    attributes:
+      label: Cost on the tablet
+      description: Does it need a new package or a program that stays running? Tern has 2 GB to share.
