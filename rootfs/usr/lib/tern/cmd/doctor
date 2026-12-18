@@ -25,10 +25,15 @@ else
   bad Graphics 'no GPU driver: drawing in software'
 fi
 
-# Globs come out sorted, so the first one is what `ls | head -1` would print.
-backlights=(/sys/class/backlight/*)
 if compgen -G '/sys/class/backlight/*' > /dev/null; then
-  ok Brightness "$(basename "${backlights[0]}")"
+  backlights=(/sys/class/backlight/*)
+  names=$(basename -a "${backlights[@]}" | paste -sd ' ')
+  # Tools pick the first one, so a second control means the slider may move the wrong one.
+  if ((${#backlights[@]} > 1)); then
+    bad Brightness "more than one control: $names"
+  else
+    ok Brightness "$names"
+  fi
 else
   bad Brightness 'no backlight control'
 fi
