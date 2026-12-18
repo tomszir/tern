@@ -1,0 +1,41 @@
+#!/bin/bash
+# Apply the one-time changes a Tern update brings to your settings
+#
+#   tern migrate            run the ones not run yet (tern update and the login do this)
+#   tern migrate --list     show which have run
+#
+# They live in /opt/tern/migrations/user. New accounts start with all of them marked done,
+# because /etc/skel already has their result.
+set -euo pipefail
+
+source=/opt/tern/migrations/user
+done_dir=${XDG_STATE_HOME:-$HOME/.local/state}/tern/migrations
+mkdir -p "$done_dir"
+
+case ${1:-} in
+  --list)
+    for script in "$source"/*.sh; do
+      [[ -e $script ]] || continue
+      name=$(basename "$script")
+      if [[ -e $done_dir/$name ]]; then echo "done     $name"; else echo "pending  $name"; fi
+    done
+    exit 0
+    ;;
+  '') ;;
+  *)
+    sed -n '4,5s/^# \{0,1\}//p' "$0"
+    exit 2
+    ;;
+esac
+
+for script in "$source"/*.sh; do
+  [[ -e $script ]] || continue
+  name=$(basename "$script")
+  [[ -e $done_dir/$name ]] && continue
+  if (cd "$HOME" && bash -euo pipefail "$script"); then
+    touch "$done_dir/$name"
+  else
+    echo "tern migrate: $name did not work; it will be tried again next time" >&2
+    exit 1
+  fi
+done

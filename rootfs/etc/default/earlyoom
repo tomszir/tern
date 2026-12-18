@@ -1,0 +1,2 @@
+# No spaces or quotes inside the patterns: systemd splits this line on every space
+EARLYOOM_ARGS="-r 0 -m 6,3 -s 12,6 -n --avoid ^(sway|swayfx|waybar|foot|greetd|door|systemd.*|Xwayland)$ --prefer ^(Isolated.Web.Co|Web.Content|firefox.*)$"

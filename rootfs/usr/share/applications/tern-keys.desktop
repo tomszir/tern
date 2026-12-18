@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Shortcuts
+GenericName=Every keyboard shortcut
+Keywords=keybindings;help;hotkeys;
+Exec=tern keys
+Icon=tern-keys
+Categories=Settings;

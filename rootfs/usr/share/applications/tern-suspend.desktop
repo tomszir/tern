@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Sleep
+GenericName=Suspend the tablet
+Keywords=suspend;standby;
+Exec=tern power suspend
+Icon=tern-suspend
+Categories=Settings;

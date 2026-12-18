@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Sound
+GenericName=Volume and devices
+Keywords=audio;volume;speaker;microphone;
+Exec=pavucontrol
+Icon=tern-sound
+Categories=Settings;

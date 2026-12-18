@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Night Light
+GenericName=Warmer colours for the evening
+Keywords=blue light;warm;evening;
+Exec=tern nightlight
+Icon=tern-nightlight
+Categories=Settings;

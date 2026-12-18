@@ -1,0 +1,57 @@
+#!/bin/bash
+# First steps
+#
+#   tern welcome
+# No strict mode: whatever a chosen step does, the menu should come back.
+
+. ~/.config/tern/current/shell.sh
+mkdir -p ~/.local/state/tern
+touch ~/.local/state/tern/welcomed
+
+live=
+if grep -qw boot=live /proc/cmdline; then
+  live=1
+fi
+
+key() { printf '   %s  %s\n' "$(gum style --foreground "$TERN_ACCENT" --width 22 "$1")" "$2"; }
+
+while :; do
+  clear
+  echo
+  sed 's/^/   /' ~/.config/tern/current/word.ans
+  echo
+  if [ "$live" ]; then
+    gum style --foreground "$TERN_DIM" --margin '0 3' 'Running from USB. Nothing changes on the tablet unless you install.'
+  fi
+  echo
+  key 'Super + Space' 'Command bar: apps, Wi-Fi, settings'
+  key 'Super + Enter' 'Terminal'
+  key 'Super + W' 'Close window'
+  key 'Super + 1 to 9' 'Workspaces'
+  key 'Super + K' 'All shortcuts'
+  echo
+  key 'Swipe up from bottom' 'On-screen keyboard'
+  key 'Swipe down from top' 'Command bar'
+  key 'Three-finger swipe' 'Change workspace'
+  echo
+  items=('Connect to Wi-Fi' 'Choose a theme' 'Check the hardware' 'Start using Tern')
+  if [ "$live" ]; then
+    items=('Install Tern on this tablet' "${items[@]}")
+  fi
+  case $(gum choose --height 9 --no-show-help --cursor ' › ' --header '' "${items[@]}") in
+    Install*) exec tern install ;;
+    Connect*) tern wifi ;;
+    Choose*)
+      tern theme
+      # Pick up the new theme's colours for this menu.
+      . ~/.config/tern/current/shell.sh
+      ;;
+    Check*)
+      clear
+      tern doctor
+      echo
+      read -rsn1 -p '  Press any key to go back.'
+      ;;
+    *) exit 0 ;;
+  esac
+done

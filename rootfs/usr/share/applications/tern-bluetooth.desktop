@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bluetooth
+GenericName=Pair headphones, mice, keyboards
+Keywords=pair;headphones;
+Exec=tern bluetooth
+Icon=tern-bluetooth
+Categories=Settings;

@@ -1,0 +1,25 @@
+#!/bin/bash
+# Touchscreen swipes (started for you)
+#
+#   tern gestures [normal|right-up|bottom-up|left-up]   which edge of the screen is up
+set -euo pipefail
+
+[ -e /dev/input/touchscreen ] || exit 0
+
+# Only one lisgd: this is also how a turned screen restarts it the new way up.
+pkill -u "$UID" -x lisgd && sleep .2
+
+case ${1:-normal} in
+  right-up) orientation=3 ;;
+  bottom-up) orientation=2 ;;
+  left-up) orientation=1 ;;
+  *) orientation=0 ;;
+esac
+
+exec lisgd -d /dev/input/touchscreen -o "$orientation" -t 90 -T 45 \
+  -g '1,DU,B,*,R,tern osk show' \
+  -g '1,UD,B,*,R,tern osk hide' \
+  -g '1,UD,T,*,R,tern launcher' \
+  -g '3,LR,*,*,R,swaymsg workspace prev_on_output' \
+  -g '3,RL,*,*,R,swaymsg workspace next_on_output' \
+  -g '3,DU,*,*,R,tern launcher'

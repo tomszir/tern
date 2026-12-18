@@ -1,0 +1,155 @@
+#!/usr/bin/python3 -I
+# Change the look of everything (tern theme [NAME|next|list|menu])
+"""tern theme: switch the desktop to another theme.
+
+    tern theme [NAME|next|list|current|menu]
+
+Renders the templates, the GTK theme and the icon set into place for the new palette, then asks
+the running programs to reload. With no argument it shows a menu. `tern theme render` (used at
+first login) redraws only when the theme, the templates or the icon set changed.
+"""
+
+import contextlib
+import glob
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, "/usr/lib/tern")
+from ternlib import CONFIG, DEFAULT, SYSTEM, palette, template, theme_dir, themes, write_gtk, write_icons
+
+CURRENT = CONFIG / "current"
+STATE = CONFIG / "theme"
+SHARED = pathlib.Path("/var/lib/tern/theme")  # the login screen reads this
+DATA = pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local/share")
+
+
+def current():
+    """The theme in use, or the default if it has gone."""
+    try:
+        name = STATE.read_text().strip()
+    except OSError:
+        name = DEFAULT
+    return name if theme_dir(name) else DEFAULT
+
+
+def quiet(*cmd):
+    """Run a command if it is installed, ignoring its output and whether it worked."""
+    if shutil.which(cmd[0]):
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def fingerprint(name):
+    """Changes when the theme, the templates or the icon set do."""
+    h = hashlib.sha256(json.dumps(palette(name), sort_keys=True).encode())
+    for f in [SYSTEM / "icon-set.json", CONFIG / "wallpaper", *sorted((SYSTEM / "templates").iterdir())]:
+        if f.exists():
+            h.update(f"{f.name} {f.stat().st_mtime_ns}".encode())
+    return h.hexdigest()
+
+
+def write(name):
+    """Open apps only reload a GTK or icon theme when its name changes, so two folders take turns."""
+    pal = palette(name)
+    try:
+        slot = "b" if (CURRENT / "slot").read_text() == "a" else "a"
+    except OSError:
+        slot = "a"
+    pal["look"] = f"Tern-{slot}"
+    pal["icons"] = str(DATA / "icons" / pal["look"])
+    for base in ("themes", "icons"):
+        shutil.rmtree(DATA / base / pal["look"], ignore_errors=True)
+    write_gtk(DATA / "themes" / pal["look"], pal, pal["look"])
+    icon_set = json.loads((SYSTEM / "icon-set.json").read_text())
+    write_icons(DATA / "icons" / pal["look"], pal, icon_set, pal["look"], "Tern,Adwaita,hicolor")
+    own = CONFIG / "wallpaper"
+    if own.exists():
+        pal["wallpaper"] = str(own)
+    new = CONFIG / ".next"
+    shutil.rmtree(new, ignore_errors=True)
+    new.mkdir(parents=True)
+    for t in (SYSTEM / "templates").iterdir():
+        (new / t.name).write_text(template(t.name, pal))
+    (new / "slot").write_text(slot)
+    (new / "fingerprint").write_text(fingerprint(name))
+    shutil.rmtree(CURRENT, ignore_errors=True)
+    new.rename(CURRENT)
+    STATE.write_text(name + "\n")
+    with contextlib.suppress(OSError):
+        SHARED.write_text(name + "\n")
+    return pal
+
+
+def recolour_terminals(pal):
+    """Open terminals follow along without a restart."""
+    colours = ("black", "red", "green", "yellow", "blue", "magenta", "cyan", "white")
+    names = [*colours, *(f"br{c}" for c in colours)]
+    seq = "".join(f"\033]4;{i};{pal[n]}\033\\" for i, n in enumerate(names))
+    # foreground, background, cursor, selection background and selection foreground
+    for code, key in ((10, "fg"), (11, "bg"), (12, "accent"), (17, "sel"), (19, "selfg")):
+        seq += f"\033]{code};{pal[key]}\033\\"
+    for tty in glob.glob("/dev/pts/[0-9]*"):
+        try:
+            if os.stat(tty).st_uid == os.getuid():
+                fd = os.open(tty, os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY)
+                os.write(fd, seq.encode())
+                os.close(fd)
+        except OSError:
+            pass
+
+
+def reload(pal):
+    """Tell GTK, Sway and the rest of the desktop about the new look."""
+    dark = pal["mode"] == "dark"
+    quiet("gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark" if dark else "prefer-light")
+    quiet("gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", pal["look"])
+    quiet("gsettings", "set", "org.gnome.desktop.interface", "icon-theme", pal["look"])
+    if not os.environ.get("SWAYSOCK"):
+        return
+    quiet("swaymsg", "reload")
+    quiet("makoctl", "reload")
+    quiet("pkill", "-USR2", "-x", "waybar")
+    quiet("tern", "osk", "restyle")
+    recolour_terminals(pal)
+
+
+def main(args):
+    every = themes()
+    what = args[0] if args else "menu"
+    if what == "list":
+        for k, v in every.items():
+            print(("* " if k == current() else "  ") + f"{k:<14}{v}")
+        return 0
+    if what == "current":
+        print(current())
+        return 0
+    if what == "render":  # used at first login
+        try:
+            fresh = (CURRENT / "fingerprint").read_text() == fingerprint(current())
+        except OSError:
+            fresh = False
+        if not fresh:
+            reload(write(current()))
+        return 0
+    if what == "next":
+        keys = list(every)
+        what = keys[(keys.index(current()) + 1) % len(keys)]
+    if what == "menu":
+        rows = "\n".join(every.values())
+        menu = ["fuzzel", "--dmenu", "--prompt=Theme  ", f"--lines={len(every)}", f"--select={every[current()]}"]
+        pick = subprocess.run(menu, input=rows, text=True, capture_output=True, check=False).stdout.strip()
+        what = next((k for k, v in every.items() if v == pick), None)
+        if not what:
+            return 0
+    if not theme_dir(what):
+        print(f"There is no theme called {what}. Try: tern theme list", file=sys.stderr)
+        return 1
+    reload(write(what))
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

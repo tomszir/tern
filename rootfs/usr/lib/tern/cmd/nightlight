@@ -1,0 +1,13 @@
+#!/bin/bash
+# Warmer screen colours for the evening (toggle)
+#
+#   tern nightlight
+set -euo pipefail
+
+if pkill -u "$UID" -x gammastep; then
+  message='Night light off'
+else
+  setsid -f gammastep -P -O 3900 > /dev/null 2>&1
+  message='Night light on'
+fi
+notify-send -a Tern -t 1500 -h string:x-canonical-private-synchronous:tern-osd "$message"

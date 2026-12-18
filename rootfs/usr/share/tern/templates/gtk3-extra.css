@@ -1,0 +1,10 @@
+
+/* Rounder, and quieter around files */
+button, entry, spinbutton, combobox > box > button { border-radius: {{radius}}px; }
+menu, .menu, .context-menu, popover.background { border-radius: {{radius}}px; }
+menuitem { border-radius: {{radius_s}}px; }
+.thunar toolbar { padding: 4px 6px; }
+.thunar toolbar button { padding: 5px 8px; min-height: 22px; min-width: 22px; }
+.thunar .sidebar .view { padding: 1px 0; }
+.thunar .standard-view .view:selected { border-radius: {{radius}}px; }
+.thunar .standard-view .view:active, .thunar iconview:active { background-color: #ffffff; }   /* Thunar tints selected icons with this */

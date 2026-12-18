@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Install Tern
+GenericName=Put Tern on this tablet
+Exec=foot --app-id=tern-float --title=Install tern install
+Icon=tern-install
+Categories=Settings;

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Update Tern
+GenericName=Update the system and apps
+Keywords=upgrade;packages;
+Exec=tern term update
+Icon=tern-update
+Categories=Settings;

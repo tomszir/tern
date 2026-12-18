@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Displays
+GenericName=Resolution and external screens
+Keywords=monitor;hdmi;resolution;scale;
+Exec=wdisplays
+Icon=tern-screen
+Categories=Settings;

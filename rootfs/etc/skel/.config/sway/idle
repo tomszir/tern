@@ -1,0 +1,7 @@
+timeout 240 'brightnessctl -q -s -c backlight set 12%' resume 'brightnessctl -q -r -c backlight'
+timeout 300 'tern lock'
+timeout 330 'swaymsg "output * power off"' resume 'swaymsg "output * power on"'
+timeout 900 'grep -qx Discharging /sys/class/power_supply/*/status && systemctl suspend'
+before-sleep 'tern lock'
+after-resume 'swaymsg "output * power on"'
+lock 'tern lock'

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=System Monitor
+GenericName=Processor, memory, processes
+Keywords=task manager;cpu;ram;
+Exec=foot btop
+Icon=tern-monitor
+Categories=Settings;

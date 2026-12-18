@@ -1,0 +1,26 @@
+#!/bin/bash
+# Keyboard shortcuts
+#
+#   tern keys   (a second press closes the list)
+# No strict mode: the exit status is fuzzel's, as before (pipefail would change it).
+
+if pkill -x fuzzel; then
+  exit 0
+fi
+
+# The list comes from keys.conf itself: a "# @ description" comment names the bindsym under it.
+awk '
+  /^ *# @ / { sub(/^ *# @ /, ""); description = $0; next }
+  description && /bindsym/ {
+    key = ""
+    for (i = 2; i <= NF; i++) if ($i !~ /^--/) { key = $i; break }
+    gsub(/\$mod/, "Super", key)
+    gsub(/\+/, " + ", key)
+    gsub(/Return/, "Enter", key)
+    gsub(/space/, "Space", key)
+    if (key ~ / [a-z]$/) key = substr(key, 1, length(key) - 1) toupper(substr(key, length(key)))
+    printf "%-30s %s\n", key, description
+    description = ""
+  }
+' ~/.config/sway/keys.conf |
+  fuzzel --dmenu --prompt='Shortcuts  ' --width=64 --lines=14 --font='Tern Mono:size=11' > /dev/null

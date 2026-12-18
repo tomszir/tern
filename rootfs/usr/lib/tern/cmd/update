@@ -1,0 +1,79 @@
+#!/bin/bash
+# Update Tern and every app
+#
+#   tern update            update everything (asks for your password)
+#   tern update --check    exit 0 when a newer Tern release is out, and print its version
+#   tern update --status   the same as JSON for the top bar, with a one-time notification
+set -euo pipefail
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}/tern
+REPO=https://github.com/tomszir/tern.git
+CHANNEL=stable
+# shellcheck source=../../../../etc/tern/update.conf
+[[ -r /etc/tern/update.conf ]] && . /etc/tern/update.conf
+
+installed() { cat /usr/share/tern/version 2> /dev/null || echo 0; }
+
+# Prints the newer version (or main's commit on the edge channel); fails when there is none.
+newer() {
+  local latest
+  if [[ $CHANNEL == edge ]]; then
+    latest=$(timeout 15 git ls-remote "$REPO" refs/heads/main | cut -c1-8)
+    [[ $latest && $latest != "$(git -C /opt/tern rev-parse --short=8 HEAD 2> /dev/null)" ]] || return 1
+  else
+    latest=$(timeout 15 git ls-remote --tags --refs --sort=-v:refname "$REPO" 'v[0-9]*' | head -1 | sed 's#.*refs/tags/v##')
+    [[ $latest ]] || return 1
+    [[ $(printf '%s\n%s\n' "$(installed)" "$latest" | sort -V | tail -1) == "$latest" && $latest != "$(installed)" ]] || return 1
+  fi
+  echo "$latest"
+}
+
+status() {
+  local version glyph
+  if ! version=$(newer); then
+    echo '{"text": ""}'
+    return
+  fi
+  glyph=$(jq -r .update /usr/share/tern/icons.json)
+  printf '{"text": "%s", "tooltip": "Tern %s is ready. Click to update.", "class": "available"}\n' "$glyph" "$version"
+  mkdir -p "$state"
+  if [[ $(cat "$state/announced" 2> /dev/null) != "$version" ]]; then
+    echo "$version" > "$state/announced"
+    notify-send -a Tern -i tern-update "Tern $version is ready" 'Click the arrow in the top bar to update.' || true
+  fi
+}
+
+update() {
+  echo
+  echo 'Looking for updates…'
+  if ! curl -sfI -m 8 https://github.com/ > /dev/null; then
+    echo 'There is no internet connection.'
+    return 0
+  fi
+  local battery
+  battery=$(cat /sys/class/power_supply/*/capacity 2> /dev/null | head -1 || true)
+  if grep -qx Discharging /sys/class/power_supply/*/status 2> /dev/null && ((${battery:-100} < 25)); then
+    echo "The battery is at $battery%. Plug in first if you can."
+  fi
+  sudo /usr/lib/tern/update-system
+  # Your own settings: one-time changes the new release brings, then the theme files again.
+  tern migrate
+  tern theme render
+  if [[ ${SWAYSOCK:-} ]]; then
+    swaymsg reload > /dev/null || true
+    pkill -SIGUSR2 -x waybar || true
+    pkill -RTMIN+9 -x waybar || true
+  fi
+  echo
+  echo 'Tern is up to date. Restart if the list above included linux-image.'
+}
+
+case ${1:-} in
+  '') update ;;
+  --check) newer ;;
+  --status) status ;;
+  *)
+    sed -n '4,7s/^# \{0,1\}//p' "$0"
+    exit 2
+    ;;
+esac

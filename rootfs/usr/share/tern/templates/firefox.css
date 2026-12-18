@@ -1,0 +1,26 @@
+@namespace url("http://www.w3.org/1999/xhtml");
+@-moz-document url-prefix("chrome://browser/content/browser.xhtml") {
+  :root {
+    --toolbox-bgcolor: {{bg2}} !important; --toolbox-bgcolor-inactive: {{bg2}} !important; --toolbox-textcolor: {{fg}} !important; --toolbox-textcolor-inactive: {{dim}} !important;
+    --lwt-accent-color: {{bg2}} !important; --lwt-accent-color-inactive: {{bg2}} !important; --lwt-text-color: {{fg}} !important;
+    --toolbar-bgcolor: {{bg}} !important; --toolbar-color: {{fg}} !important; --chrome-content-separator-color: {{line}} !important;
+    --tab-selected-bgcolor: {{bg}} !important; --tab-selected-textcolor: {{fg}} !important; --tab-hover-background-color: {{bg3}} !important; --tab-border-radius: {{radius}}px !important;
+    --toolbar-field-background-color: {{bg2}} !important; --toolbar-field-focus-background-color: {{bg2}} !important; --toolbar-field-color: {{fg}} !important; --toolbar-field-focus-color: {{fg}} !important; --toolbar-field-border-color: {{line}} !important; --toolbar-field-focus-border-color: {{accent}} !important;
+    --toolbarbutton-border-radius: {{radius}}px !important; --urlbar-icon-border-radius: {{radius_s}}px !important; --toolbarbutton-hover-background: {{bg3}} !important;
+    --arrowpanel-background: {{bg2}} !important; --arrowpanel-color: {{fg}} !important; --arrowpanel-border-color: {{line}} !important; --panel-background-color: {{bg2}} !important; --panel-text-color: {{fg}} !important; --panel-border-color: {{line}} !important;
+    --urlbarView-highlight-background: {{sel}} !important; --urlbarView-highlight-color: {{selfg}} !important; --urlbarView-hover-background: {{bg3}} !important;
+    --color-accent-primary: {{accent}} !important; --color-accent-primary-hover: {{accent}} !important; --focus-outline-color: {{accent}} !important; --link-color: {{sea}} !important;
+    --tabpanel-background-color: {{bg}} !important; --sidebar-background-color: {{bg2}} !important; --sidebar-text-color: {{fg}} !important;
+  }
+}
+@-moz-document url("about:home"), url("about:newtab"), url("about:privatebrowsing"), url("about:blank") {
+  :root { --newtab-background-color: {{bg}} !important; --newtab-background-color-secondary: {{bg2}} !important; --newtab-text-primary-color: {{fg}} !important; --newtab-text-secondary-color: {{dim}} !important; --newtab-primary-action-background: {{accent}} !important; --color-accent-primary: {{accent}} !important; --newtab-wordmark-color: {{fg}} !important; --newtab-element-hover-color: {{bg3}} !important; --newtab-border-color: {{line}} !important; }
+}
+@-moz-document url("about:home"), url("about:newtab") {
+  body, :root { background-color: {{bg}} !important; }
+  .logo-and-wordmark { display: none !important; }
+  .top-site-outer .tile, .top-site-outer .icon-wrapper { background-color: {{bg3}} !important; box-shadow: none !important; }
+}
+@-moz-document url-prefix("about:preferences"), url-prefix("about:addons"), url-prefix("about:config"), url-prefix("about:downloads"), url-prefix("about:neterror") {
+  :root { --in-content-page-background: {{bg}} !important; --in-content-page-color: {{fg}} !important; --background-color-canvas: {{bg}} !important; --background-color-box: {{bg2}} !important; --in-content-box-background: {{bg2}} !important; --in-content-border-color: {{line}} !important; --border-color: {{line}} !important; --text-color: {{fg}} !important; --in-content-text-color: {{fg}} !important; --color-accent-primary: {{accent}} !important; --in-content-primary-button-background: {{sel}} !important; --in-content-primary-button-text-color: {{selfg}} !important; --link-color: {{sea}} !important; }
+}

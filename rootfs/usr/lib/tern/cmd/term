@@ -1,0 +1,6 @@
+#!/bin/bash
+# Run a Tern command in a floating window (tern term COMMAND)
+#
+#   tern term COMMAND [ARGS...]
+set -euo pipefail
+exec foot --app-id=tern-float --title=Tern -- bash -c 'tern "$@"; echo; read -rsn1 -p "  Press any key to close."' _ "$@"

@@ -1,0 +1,6 @@
+#!/bin/bash
+# Bluetooth devices (opens the Bluetooth panel)
+#
+#   tern bluetooth
+set -euo pipefail
+exec tern panel bluetooth

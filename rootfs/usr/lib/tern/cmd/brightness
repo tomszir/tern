@@ -1,0 +1,18 @@
+#!/bin/bash
+# Screen brightness (up|down)
+#
+#   tern brightness up|down
+# No strict mode: the brightness popup should still show if setting the level failed.
+
+case $1 in
+  up) brightnessctl -q -c backlight set 8%+ ;;
+  # -n2%: never all the way to black, where the screen looks switched off.
+  down) brightnessctl -q -c backlight -n2% set 8%- ;;
+  *)
+    echo 'Usage: tern brightness up|down' >&2
+    exit 2
+    ;;
+esac
+
+percent=$(brightnessctl -c backlight -m | cut -d, -f4 | tr -d %)
+[ "$percent" ] && notify-send -a Tern -t 1200 -h string:x-canonical-private-synchronous:tern-osd -h int:value:"$percent" "Brightness $percent%"

@@ -1,0 +1,6 @@
+#!/bin/bash
+# Wi-Fi networks (opens the Wi-Fi panel)
+#
+#   tern wifi
+set -euo pipefail
+exec tern panel wifi

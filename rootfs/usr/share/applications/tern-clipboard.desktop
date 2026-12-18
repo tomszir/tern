@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Clipboard History
+GenericName=Paste something from before
+Keywords=copy;paste;
+Exec=tern clipboard
+Icon=tern-clipboard
+Categories=Settings;

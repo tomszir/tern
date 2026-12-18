@@ -1,0 +1,67 @@
+# Tern desktop. Your own changes go in ~/.config/sway/my.conf, which is read last.
+
+set $mod Mod4
+font pango:Tern Sans Medium 10
+
+include /etc/tern/keyboard.conf
+include ~/.config/tern/current/sway.conf
+
+# --- Windows
+default_border pixel 2
+default_floating_border pixel 2
+titlebar_padding 12 6
+title_align center
+gaps inner 6
+gaps outer 0
+hide_edge_borders --i3 none
+focus_follows_mouse yes
+focus_on_window_activation focus
+floating_modifier $mod normal
+floating_minimum_size 320 x 200
+workspace_auto_back_and_forth yes
+
+for_window [app_id="tern-float"] floating enable, resize set 860 620, move position center
+for_window [app_id="org.pulseaudio.pavucontrol"] floating enable, resize set 760 520, move position center
+for_window [app_id="blueman-.*"] floating enable, resize set 680 480, move position center
+for_window [app_id="nm-connection-editor"] floating enable
+for_window [app_id="wdisplays"] floating enable
+for_window [app_id="imv"] floating enable, resize set 1000 640, move position center
+for_window [app_id="thunar" title="^(File Operation Progress|Confirm .*|Rename.*|.* - Properties)$"] floating enable
+for_window [title="^(Open File|Save File|Save As|Open Folder|File Upload)"] floating enable
+for_window [title="Picture-in-Picture"] floating enable, sticky enable, border none
+for_window [app_id="firefox-esr" title="^(Library|About.*)$"] floating enable
+for_window [app_id="mpv"] inhibit_idle fullscreen
+for_window [app_id="firefox-esr"] inhibit_idle fullscreen
+
+# --- Touchpad, touchscreen, dock
+input type:touchpad {
+    tap enabled
+    natural_scroll enabled
+    dwt enabled
+    middle_emulation enabled
+    scroll_factor 0.7
+}
+bindswitch --locked tablet:on exec tern tablet switch-on
+bindswitch --locked tablet:off exec tern tablet switch-off
+bindgesture swipe:3:right workspace prev_on_output
+bindgesture swipe:3:left workspace next_on_output
+bindgesture swipe:3:up exec tern launcher
+
+# --- Keys
+include ~/.config/sway/keys.conf
+
+# --- Start with the desktop
+exec systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP DISPLAY
+exec dbus-update-activation-environment --systemd WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP DISPLAY
+exec waybar
+exec mako --config ~/.config/mako/config
+exec lxpolkit
+exec tern daemon
+exec tern gestures
+exec wl-paste --type text --watch cliphist -max-items 150 store
+exec wl-paste --type image --watch cliphist -max-items 150 store
+exec swayidle -w -C ~/.config/sway/idle
+exec test -e ~/.local/state/tern/welcomed || foot --app-id=tern-float --title=Welcome tern welcome
+
+include /run/user/*/tern/fx.conf
+include ~/.config/sway/my.conf

@@ -1,0 +1,80 @@
+#!/bin/bash
+# Check the tablet's hardware and say what is wrong
+#
+#   tern doctor
+# No strict mode: each check expects that the thing it looks for may be missing.
+
+ok() { printf '  \e[32m✓\e[0m %-12s %s\n' "$1" "$2"; }
+bad() { printf '  \e[31m×\e[0m %-12s %s\n' "$1" "$2"; }
+note() { printf '  \e[33m·\e[0m %-12s %s\n' "$1" "$2"; }
+
+dmi=/sys/class/dmi/id
+echo
+echo "  $(cat "$dmi/sys_vendor" 2> /dev/null) $(cat "$dmi/product_name" 2> /dev/null), BIOS $(cat "$dmi/bios_version" 2> /dev/null), kernel $(uname -r)"
+echo
+
+if [ -e /sys/firmware/efi/fw_platform_size ]; then
+  ok Firmware "$(cat /sys/firmware/efi/fw_platform_size)-bit UEFI"
+else
+  note Firmware 'started without UEFI'
+fi
+
+if compgen -G '/dev/dri/renderD*' > /dev/null; then
+  ok Graphics "$(basename "$(readlink -f /sys/class/drm/renderD128/device/driver)")"
+else
+  bad Graphics 'no GPU driver: drawing in software'
+fi
+
+# Globs come out sorted, so the first one is what `ls | head -1` would print.
+backlights=(/sys/class/backlight/*)
+if compgen -G '/sys/class/backlight/*' > /dev/null; then
+  ok Brightness "$(basename "${backlights[0]}")"
+else
+  bad Brightness 'no backlight control'
+fi
+
+wifi=$(nmcli -t -f DEVICE,TYPE,STATE device 2> /dev/null | grep ':wifi:' | head -1)
+if [ "$wifi" ]; then
+  ok Wi-Fi "${wifi//:/ }"
+else
+  bad Wi-Fi 'no adapter. See: sudo dmesg | grep brcmfmac'
+fi
+
+bluetooth=(/sys/class/bluetooth/*)
+if compgen -G '/sys/class/bluetooth/hci*' > /dev/null; then
+  ok Bluetooth "$(basename "${bluetooth[0]}")"
+else
+  bad Bluetooth 'run: tern bluetooth-firmware'
+fi
+
+if grep -q '\[' /proc/asound/cards 2> /dev/null; then
+  ok Sound "$(sed -n '1s/.*: //p' /proc/asound/cards)"
+else
+  bad Sound 'no sound card. See: sudo dmesg | grep -i sst'
+fi
+
+if [ -e /dev/input/touchscreen ]; then
+  ok Touchscreen "$(cat "/sys/class/input/$(basename "$(readlink -f /dev/input/touchscreen)")/device/name")"
+else
+  bad Touchscreen 'not found'
+fi
+
+if compgen -G '/sys/bus/iio/devices/*/in_accel_x_raw' > /dev/null; then
+  ok Rotation "$(cat /sys/bus/iio/devices/*/name 2> /dev/null | head -1)"
+else
+  bad Rotation 'no motion sensor'
+fi
+
+capacities=(/sys/class/power_supply/*/capacity)
+capacity=${capacities[0]}
+if [ -e "$capacity" ]; then
+  ok Battery "$(cat "$capacity")%, $(cat "${capacity%capacity}status")"
+else
+  bad Battery 'not found'
+fi
+
+note Camera 'no Linux driver for the T100TA camera'
+
+echo
+free -h | awk '/Mem/{print "  Memory  "$3" used of "$2} /Swap/{print "  Swap    "$3" used of "$2" (compressed memory)"}'
+df -h / | awk 'NR==2{print "  Storage "$3" used of "$2}'

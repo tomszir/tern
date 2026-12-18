@@ -1,0 +1,3 @@
+{ "policies": { "DisableTelemetry": true, "DisableFirefoxStudies": true, "DisablePocket": true, "DontCheckDefaultBrowser": true, "NoDefaultBookmarks": true, "OverrideFirstRunPage": "", "OverridePostUpdatePage": "", "DisplayBookmarksToolbar": "never",
+  "UserMessaging": { "ExtensionRecommendations": false, "FeatureRecommendations": false, "SkipOnboarding": true, "MoreFromMozilla": false },
+  "FirefoxHome": { "Search": true, "TopSites": true, "SponsoredTopSites": false, "Highlights": false, "Pocket": false, "SponsoredPocket": false, "Snippets": false } } }

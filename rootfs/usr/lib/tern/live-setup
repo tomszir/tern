@@ -1,0 +1,16 @@
+#!/bin/sh
+# Makes the throwaway user of the USB session. It exists only in memory.
+#
+#   Run as root by tern-live.service when booted with boot=live.
+set -eu
+
+if id tern > /dev/null 2>&1; then
+  exit 0
+fi
+useradd -m -s /bin/bash -c Tern -G sudo,audio,video,render,netdev,plugdev,bluetooth,tern-desk tern
+echo tern:tern | chpasswd
+echo 'tern ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tern-live
+chmod 440 /etc/sudoers.d/tern-live
+printf '\n[initial_session]\ncommand = "tern session"\nuser = "tern"\n' >> /etc/greetd/config.toml
+# No automatic lock while trying things out
+sed -i "/^timeout 300/d" /home/tern/.config/sway/idle

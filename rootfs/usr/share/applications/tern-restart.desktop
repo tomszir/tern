@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Restart
+GenericName=Restart the tablet
+Keywords=reboot;
+Exec=tern power restart
+Icon=tern-restart
+Categories=Settings;

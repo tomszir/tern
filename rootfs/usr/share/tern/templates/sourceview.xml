@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="tern" name="Tern" version="1.0">
+  <description>Follows the current Tern theme</description>
+  <style name="selection" foreground="{{selfg}}" background="{{sel}}"/>
+  <style name="cursor" foreground="{{accent}}"/>
+  <style name="current-line" background="rgba(128,140,145,0.10)"/>
+  <style name="line-numbers" foreground="{{dim}}"/>
+  <style name="current-line-number" foreground="{{accent}}"/>
+  <style name="bracket-match" foreground="{{fg}}" background="{{bg3}}" bold="true"/>
+  <style name="search-match" foreground="{{selfg}}" background="{{sel}}"/>
+  <style name="def:comment" foreground="{{dim}}" italic="true"/>
+  <style name="def:constant" foreground="{{warm}}"/>
+  <style name="def:string" foreground="{{green}}"/>
+  <style name="def:identifier" foreground="{{sea}}"/>
+  <style name="def:statement" foreground="{{accent}}"/>
+  <style name="def:keyword" foreground="{{accent}}"/>
+  <style name="def:type" foreground="{{yellow}}"/>
+  <style name="def:preprocessor" foreground="{{magenta}}"/>
+  <style name="def:heading" foreground="{{accent}}" bold="true"/>
+  <style name="def:error" foreground="{{red}}" underline="error"/>
+</style-scheme>

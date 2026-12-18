@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Turn Screen
+GenericName=A quarter turn
+Keywords=rotate;portrait;orientation;
+Exec=tern rotate
+Icon=tern-rotate
+Categories=Settings;

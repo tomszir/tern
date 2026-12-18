@@ -1,0 +1,145 @@
+#!/bin/bash
+# The root half of `tern update`. Moves /opt/tern (a git clone of Tern) to the newest release,
+# puts its files in place, installs packages it now needs, runs its one-time migrations, and then
+# updates Debian. Settings live in /etc/tern/update.conf.
+#
+#   update-system           update, asking before anything changes
+#   update-system --yes     don't ask
+set -euo pipefail
+
+source=/opt/tern
+done_dir=/var/lib/tern/migrations
+REPO=https://github.com/tomszir/tern.git
+CHANNEL=stable
+# shellcheck source=../../../etc/tern/update.conf
+[[ -r /etc/tern/update.conf ]] && . /etc/tern/update.conf
+
+die() {
+  printf '\n   %s\n\n' "$*" >&2
+  exit 1
+}
+say() { printf '\n\e[1m%s\e[0m\n' "$*"; }
+git() { command git -C "$source" "$@"; }
+
+ask() {
+  [[ $yes ]] && return 0
+  local answer
+  read -rp "   $1 [Y/n] " answer
+  [[ -z $answer || $answer == [Yy]* ]]
+}
+
+# The release (or main, on the edge channel) that should be installed, as a commit.
+wanted() {
+  if [[ $CHANNEL == edge ]]; then
+    git rev-parse origin/main
+  else
+    local tag
+    tag=$(git tag -l 'v[0-9]*' --sort=-v:refname | head -1)
+    [[ $tag ]] || return 1
+    git rev-parse "$tag^{commit}"
+  fi
+}
+
+# What's new between two commits, from the Conventional Commit subjects.
+changes() {
+  local subject kind text
+  git log --no-merges --format=%s "$1..$2" 2> /dev/null | while IFS= read -r subject; do
+    kind=${subject%%[(:!]*}
+    text=${subject#*: }
+    case $kind in
+      feat) echo "   + $text" ;;
+      fix) echo "   ✓ $text" ;;
+      perf) echo "   ↑ $text" ;;
+    esac
+  done | head -40
+}
+
+# Packages in packages.txt that aren't installed. A trailing - means "remove", so those are skipped.
+missing_packages() {
+  local wanted_list
+  wanted_list=$(sed 's/#.*//' "$source/packages.txt" | tr -s ' \t' '\n' | grep -v -e '^$' -e '-$' | sort -u)
+  comm -23 <(echo "$wanted_list") <(dpkg-query -W -f '${Package}\n' | sort -u)
+}
+
+migrate() {
+  local script name
+  mkdir -p "$done_dir"
+  for script in "$source"/migrations/system/*.sh; do
+    [[ -e $script ]] || continue
+    name=$(basename "$script")
+    [[ -e $done_dir/$name ]] && continue
+    echo "   Running $name"
+    bash -euo pipefail "$script" || die "The change $name did not work. Nothing after it ran; run tern update again to retry."
+    touch "$done_dir/$name"
+  done
+}
+
+update_tern() {
+  [[ -d $source/.git ]] || {
+    echo '   Tern was not installed with its source, so only Debian is updated.'
+    return
+  }
+  say 'Tern'
+  git remote set-url origin "$REPO"
+  git fetch --quiet --tags --force origin main || die 'Could not reach GitHub. Check the connection and try again.'
+  local now target
+  now=$(git rev-parse HEAD)
+  target=$(wanted) || {
+    echo '   No release yet.'
+    return
+  }
+  # An image built from main between releases is already past the newest tag.
+  if [[ $now == "$target" ]] || git merge-base --is-ancestor "$target" "$now" 2> /dev/null; then
+    echo "   Tern $(< /usr/share/tern/version) is the newest."
+    return
+  fi
+  local next
+  next=$(git show "$target:VERSION" 2> /dev/null || echo "${target:0:8}")
+  echo "   Tern $(< /usr/share/tern/version) → $next"
+  changes "$now" "$target"
+  ask 'Install it?' || return 0
+
+  git -c advice.detachedHead=false checkout --quiet --force "$target"
+  git clean -fdq
+  local packages
+  mapfile -t packages < <(missing_packages)
+  if ((${#packages[@]})); then
+    echo "   New programs: ${packages[*]}"
+    apt-get update -qq
+    apt-get install -y --no-install-recommends "${packages[@]}"
+  fi
+  "$source/install/apply" /
+  migrate
+}
+
+update_debian() {
+  say 'Debian and the apps'
+  apt-get update -qq
+  if [[ $yes ]]; then
+    # Nobody is there to answer questions about changed config files: keep the local ones.
+    DEBIAN_FRONTEND=noninteractive apt-get full-upgrade -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
+  else
+    apt-get full-upgrade
+  fi
+  apt-get autoremove -y -qq
+  apt-get clean
+  # Package updates bring back menu entries Tern hides.
+  if [[ -x $source/install/apply ]]; then
+    "$source/install/apply" --menus /
+  fi
+}
+
+yes=
+case ${1:-} in
+  --yes) yes=1 ;;
+  '') ;;
+  *)
+    sed -n '2,8s/^# \{0,1\}//p' "$0"
+    exit 2
+    ;;
+esac
+[[ $(id -u) == 0 ]] || die 'update-system is run by: tern update'
+grep -qw boot=live /proc/cmdline && die "This is the USB session, which forgets every change. Install Tern, then update it."
+
+update_tern
+update_debian

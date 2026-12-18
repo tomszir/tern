@@ -1,0 +1,210 @@
+#!/bin/bash
+# Puts Tern's own files onto a system: rootfs/ and assets/ from this checkout.
+# The image build runs it on the new root; `tern update` runs it on the running system
+# after moving /opt/tern to a new release. Running it twice changes nothing the second time.
+#
+#   install/apply [ROOT]          everything (ROOT defaults to /)
+#   install/apply --menus [ROOT]  only tidy the app menu again (Debian updates undo it)
+set -euo pipefail
+
+src=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+only_menus=
+if [[ ${1:-} == --menus ]]; then
+  only_menus=1
+  shift
+fi
+case ${1:-} in
+  -h | --help)
+    sed -n '2,7s/^# \{0,1\}//p' "$0"
+    exit 0
+    ;;
+esac
+root=$(realpath -m "${1:-/}")
+[[ $(id -u) == 0 ]] || {
+  echo 'error: install/apply needs root' >&2
+  exit 1
+}
+
+# Files the installer writes for each machine, or the owner may edit: an update leaves them alone.
+own_files=(etc/tern/keyboard.conf etc/tern/update.conf)
+
+# Apps that have a friendlier Tern entry in the command bar, or that nobody starts by name
+hidden_apps=(
+  org.codeberg.dnkl.foot-server org.codeberg.dnkl.footclient foot-server footclient
+  thunar-settings thunar-bulk-rename thunar-volman-settings blueman-adapters blueman-manager
+  org.pulseaudio.pavucontrol network.cycles.wdisplays btop micro imv imv-dir mpv xarchiver
+  org.pwmt.zathura org.pwmt.zathura-pdf-poppler org.xfce.mousepad-settings gammastep gammastep-indicator python3.13
+)
+# desktop file : the plain name it gets in the command bar
+renamed_apps=(firefox-esr:Firefox foot:Terminal thunar:Files org.xfce.mousepad:Editor)
+
+changed=$(mktemp)
+trap 'rm -f "$changed"' EXIT
+
+# Run a command inside the target system.
+in_root() {
+  if [[ $root == / ]]; then
+    "$@"
+  else
+    chroot "$root" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 "$@"
+  fi
+}
+
+# copy DIR/ DEST: a directory's contents into DEST (relative to the root), noting what changed
+copy() {
+  local from=$1 to=$2
+  shift 2
+  local prefix=$to/
+  [[ $to == . ]] && prefix=
+  mkdir -p "$root/$to"
+  rsync -rlpc --chown=root:root --out-format="$prefix%n" "$@" "$from" "$root/$to/" >> "$changed"
+}
+
+# put FILE DEST: one file, only when it differs
+put() {
+  local from=$1 to=$2
+  if ! cmp -s "$from" "$root/$to"; then
+    install -Dm644 "$from" "$root/$to"
+    echo "$to" >> "$changed"
+  fi
+}
+
+# Was anything under one of these paths changed by this run?
+touched() {
+  local pattern
+  pattern=$(printf '^%s|' "$@")
+  grep -qE "${pattern%|}" "$changed"
+}
+
+tidy_menus() {
+  local apps=$root/usr/share/applications name file plain
+  for name in "${hidden_apps[@]}"; do
+    file=$apps/$name.desktop
+    if [[ -e $file ]] && ! grep -q '^NoDisplay' "$file"; then
+      sed -i '/^\[Desktop Entry\]/a NoDisplay=true' "$file"
+    fi
+  done
+  for name in "${renamed_apps[@]}"; do
+    file=$apps/${name%%:*}.desktop
+    plain=${name#*:}
+    [[ -e $file ]] || continue
+    grep -qx "Name=$plain" "$file" && continue
+    # The old name stays findable as a keyword.
+    local keywords
+    keywords=$(sed -n 's/^Name=//p' "$file" | head -1 | tr ' ' ';')
+    sed -i -e "/^\[Desktop Entry\]/,/^\[Desktop Action/{/^Name\[/d;/^GenericName/d;s/^Name=.*/Name=$plain/;s/^Keywords=/Keywords=$keywords;/}" "$file"
+  done
+}
+
+files() {
+  local waybar=etc/skel/.config/waybar/config.jsonc keep=() f
+  for f in "${own_files[@]}"; do
+    [[ -e $root/$f ]] && keep+=(--exclude="/$f")
+  done
+  copy "$src/rootfs/" . --exclude="/$waybar" "${keep[@]}"
+
+  # The bar's config names its icons; the icon font decides which characters they are.
+  local bar
+  bar=$(mktemp)
+  python3 -I - "$src/rootfs/$waybar" "$src/assets/art/icons.json" > "$bar" << 'PY'
+import json, pathlib, re, sys
+config, icons = pathlib.Path(sys.argv[1]), json.loads(pathlib.Path(sys.argv[2]).read_text())
+print(re.sub(r"@@(\w+)@@", lambda m: icons[m[1]], config.read_text()), end="")
+PY
+  put "$bar" "$waybar"
+  rm -f "$bar"
+
+  # New accounts copy /etc/skel, which already has every settings migration's result.
+  local marks=$root/etc/skel/.local/state/tern/migrations migration
+  mkdir -p "$marks"
+  for migration in "$src"/migrations/user/*.sh; do
+    [[ -e $migration ]] && touch "$marks/$(basename "$migration")"
+  done
+
+  local art=$src/assets/art wall
+  copy "$src/assets/fonts/" usr/share/fonts/truetype/tern
+  copy "$art/icons/" usr/share/icons
+  copy "$art/plymouth/" usr/share/plymouth/themes/tern
+  copy "$art/grub/" boot/grub/themes/tern
+  copy "$src/rootfs/usr/share/grub/themes/tern/" boot/grub/themes/tern
+  for wall in "$art"/wallpapers/*.png; do
+    put "$wall" "usr/share/tern/themes/$(basename "$wall" .png)/wallpaper.png"
+  done
+  put "$art/icons.json" usr/share/tern/icons.json
+  put "$art/icon-set.json" usr/share/tern/icon-set.json
+  put "$art/logo/tern.svg" usr/share/tern/tern.svg
+  put "$art/logo/tern-256.png" usr/share/pixmaps/tern.png
+  for f in logo.six logo.ans word.ans; do
+    put "$art/$f" "usr/share/tern/templates/$f"
+  done
+}
+
+version() {
+  local version debian
+  version=$(< "$src/VERSION")
+  debian=$(< "$root/etc/debian_version")
+  echo "$version" > "$root/usr/share/tern/version"
+  # /usr/lib/os-release is diverted from base-files when the image is built, so Debian updates keep it.
+  cat > "$root/usr/lib/os-release" << EOF
+PRETTY_NAME="Tern $version"
+NAME="Tern"
+VERSION_ID="$version"
+VERSION="$version"
+VERSION_CODENAME=trixie
+DEBIAN_VERSION_FULL=$debian
+ID=tern
+ID_LIKE=debian
+LOGO=tern
+HOME_URL="https://github.com/tomszir/tern"
+BUG_REPORT_URL="https://github.com/tomszir/tern/issues"
+ANSI_COLOR="1;31"
+EOF
+  printf 'Tern %s \\n \\l\n\n' "$version" > "$root/etc/issue"
+}
+
+# Rebuild what depends on the copied files. A new root gets everything; a running system
+# only what changed, because some of these take a minute on the tablet.
+refresh() {
+  local all=
+  [[ $root != / ]] && all=1
+  in_root python3 -I -c 'import sys; sys.dont_write_bytecode = True; sys.path.insert(0, "/usr/lib/tern")
+from ternlib import palette, write_gtk
+write_gtk("/usr/share/themes/Tern", palette("tern"), "Tern")'
+  if [[ $all ]] || touched usr/share/glib-2.0; then
+    in_root /usr/lib/x86_64-linux-gnu/glib-2.0/glib-compile-schemas /usr/share/glib-2.0/schemas
+  fi
+  if [[ $all ]] || touched usr/share/fonts etc/fonts; then
+    in_root fc-cache -f > /dev/null
+  fi
+  if [[ $all ]] || touched usr/share/icons; then
+    for theme in Tern hicolor; do
+      in_root gtk-update-icon-cache -qtf "/usr/share/icons/$theme" 2> /dev/null || true
+    done
+  fi
+  [[ $all ]] && return
+  # Only on a running system from here: the image build does these itself at the end.
+  if touched usr/lib/systemd etc/systemd; then
+    systemctl daemon-reload
+  fi
+  if touched etc/udev; then
+    udevadm control --reload-rules
+  fi
+  if touched usr/share/plymouth etc/initramfs-tools etc/modprobe.d; then
+    plymouth-set-default-theme tern
+    echo '   Rebuilding the start-up files (a minute or two)…'
+    update-initramfs -u -k all > /dev/null
+  fi
+  if touched etc/default/grub boot/grub/themes && [[ -e /boot/grub/grub.cfg ]]; then
+    update-grub 2> /dev/null
+  fi
+}
+
+if [[ $only_menus ]]; then
+  tidy_menus
+  exit 0
+fi
+files
+version
+tidy_menus
+refresh
+echo "   $(grep -cv '/$' "$changed") files updated"

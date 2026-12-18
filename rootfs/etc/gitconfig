@@ -1,0 +1,3 @@
+# /opt/tern belongs to root; this lets everyone read its history (`tern update` shows what's new).
+[safe]
+	directory = /opt/tern

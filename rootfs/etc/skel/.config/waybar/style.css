@@ -1,0 +1,28 @@
+@import "../tern/current/waybar.css";
+
+* { font-family: "Tern Sans", "Tern Icons", sans-serif; font-size: 15px; font-weight: 500; min-height: 0; border: none; box-shadow: none; text-shadow: none; }
+window#waybar { background: @bg; color: @fg; }
+.modules-left { padding-left: 4px; }
+.modules-right { padding-right: 4px; }
+
+#custom-menu { font-size: 22px; color: @accent; padding: 0 11px; margin: 3px 4px 3px 0; }
+#workspaces { margin: 4px 0; }
+#workspaces button { color: @dim; background: transparent; padding: 0 5px; min-width: 22px; margin: 0 2px; }
+#workspaces button:not(.empty):not(.persistent) { color: @fg; }
+#workspaces button:hover { background: @bg3; color: @fg; }
+#workspaces button.focused { background: @sel; color: @selfg; }
+#workspaces button.urgent { background: @warm; color: @bg; }
+#mode { color: @accent; padding: 0 10px; }
+#clock { padding: 0 12px; }
+
+#tray, #custom-osk, #backlight, #pulseaudio, #bluetooth, #network, #battery, #custom-update, #custom-power { padding: 0 9px; margin: 4px 1px; }
+#custom-update { color: @accent; font-size: 18px; }
+#custom-osk, #custom-power, #bluetooth { font-size: 18px; }
+#custom-menu:hover, #custom-osk:hover, #backlight:hover, #pulseaudio:hover, #bluetooth:hover, #network:hover, #battery:hover, #custom-update:hover, #custom-power:hover { background: @bg3; }
+#pulseaudio.muted, #network.disconnected, #network.disabled, #bluetooth.off, #bluetooth.disabled { color: @dim; }
+#battery.warning:not(.charging) { color: @warm; }
+#battery.critical:not(.charging) { background: @sel; color: @selfg; }
+
+tooltip { background: @bg2; border: 1px solid @line; }
+tooltip label { color: @fg; padding: 3px; }
+#tray menu { background: @bg2; color: @fg; }

@@ -1,0 +1,35 @@
+#!/bin/bash
+# The tern command: everything the desktop can do, from the terminal too.
+#
+#   tern COMMAND [ARGS...]   run one of the commands in /usr/lib/tern/cmd
+#   tern help                list them, with line 2 of each as its description
+set -euo pipefail
+
+dir=/usr/lib/tern/cmd
+
+cmd=${1:-help}
+if [ $# -gt 0 ]; then
+  shift
+fi
+
+case $cmd in
+  help | -h | --help)
+    printf '\nUsage: tern COMMAND\n\n'
+    for f in "$dir"/*; do
+      printf '  %-20s %s\n' "$(basename "$f")" "$(sed -n '2s/^# //p' "$f")"
+    done
+    echo
+    ;;
+  # Only plain names, so nothing like ../ can reach outside the command directory.
+  *[!a-z-]*)
+    echo "tern: unknown command" >&2
+    exit 2
+    ;;
+  *)
+    if [ ! -x "$dir/$cmd" ]; then
+      echo "tern: no command called $cmd. Try: tern help" >&2
+      exit 2
+    fi
+    exec "$dir/$cmd" "$@"
+    ;;
+esac

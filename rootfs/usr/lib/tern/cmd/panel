@@ -1,0 +1,20 @@
+#!/bin/bash
+# Drop-down panel under the top bar: wifi, bluetooth, sound, display, battery, power or calendar
+#
+#   tern panel [wifi|bluetooth|sound|display|battery|power|calendar]
+set -euo pipefail
+
+fifo=${XDG_RUNTIME_DIR:?}/tern/panel.fifo
+name=${1:-wifi}
+
+if [[ ! $name =~ ^(wifi|bluetooth|sound|display|battery|power|calendar)$ ]]; then
+  echo 'Usage: tern panel wifi|bluetooth|sound|display|battery|power|calendar' >&2
+  exit 2
+fi
+
+# Already running: just tell it. (If the pipe is left over from a crash nobody reads it, so give up quickly.)
+# shellcheck disable=SC2016 # $1 and $2 belong to the inner sh
+if [ -p "$fifo" ] && timeout 0.5 sh -c 'echo "$1" > "$2"' _ "$name" "$fifo" 2> /dev/null; then
+  exit 0
+fi
+setsid -f /usr/lib/tern/panel "$name" > /dev/null 2>&1

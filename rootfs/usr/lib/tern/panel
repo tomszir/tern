@@ -1,0 +1,1136 @@
+#!/usr/bin/python3 -I
+"""Tern's drop-down panels: Wi-Fi, Bluetooth, sound, display, battery, power and the calendar.
+
+One process draws them all. It starts on the first click, then waits in the background for
+`tern panel NAME` (through a named pipe) and leaves after 15 idle minutes to give the memory back.
+A panel closes with Esc, a click anywhere else, or another click on its bar button.
+"""
+
+import contextlib
+import datetime
+import errno
+import fcntl
+import glob
+import json
+import os
+import pathlib
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, "/usr/lib/tern")
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+# The versions must be chosen before anything is imported from gi.repository.
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import GtkLayerShell as LS  # noqa: E402
+from ternlib import CONFIG, DEFAULT, RUNTIME, palette, template, theme_dir  # noqa: E402
+
+FIFO = RUNTIME / "panel.fifo"
+IDLE = 15 * 60
+PANELS = ("wifi", "bluetooth", "sound", "display", "battery", "power", "calendar")
+
+
+def run(*cmd, timeout=12):
+    """Run a command, return (ok, output)."""
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        return proc.returncode == 0, (proc.stdout + proc.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+
+
+def out(*cmd, timeout=6):
+    """A command's output, or "" if it failed."""
+    ok, text = run(*cmd, timeout=timeout)
+    return text if ok else ""
+
+
+def spawn(*cmd):
+    """Start a program that outlives the panel."""
+    subprocess.Popen(
+        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
+    )
+
+
+def once(func):
+    """func as a GLib idle or timeout callback that runs one time."""
+
+    def callback():
+        func()
+        return False
+
+    return callback
+
+
+def later(work, done=None):
+    """Do slow work off the main thread, then hand the result back to it."""
+
+    def go():
+        result = work()
+        if done:
+            GLib.idle_add(once(lambda: done(result)))
+
+    threading.Thread(target=go, daemon=True).start()
+
+
+def read(path, default=""):
+    try:
+        return pathlib.Path(path).read_text().strip()
+    except OSError:
+        return default
+
+
+def brightness():
+    """The backlight level in percent, or None if it can't be changed."""
+    fields = out("brightnessctl", "-c", "backlight", "-m")
+    return int(fields.split(",")[3].rstrip("%")) if fields.count(",") >= 3 else None
+
+
+def set_brightness(level):
+    run("brightnessctl", "-q", "-c", "backlight", "set", f"{max(level, 2)}%")
+
+
+def add_classes(widget, classes):
+    """Add space-separated CSS classes to a widget."""
+    for name in (classes or "").split():
+        widget.get_style_context().add_class(name)
+
+
+def label(text="", cls=None, xalign=0.0, wrap=False, ellipsize=True):
+    widget = Gtk.Label(label=text, xalign=xalign)
+    if wrap:
+        widget.set_line_wrap(True)
+        widget.set_max_width_chars(34)
+    elif ellipsize:
+        widget.set_ellipsize(Pango.EllipsizeMode.END)
+    add_classes(widget, cls)
+    return widget
+
+
+def icon(name, size=Gtk.IconSize.LARGE_TOOLBAR, cls=None):
+    image = Gtk.Image.new_from_icon_name(name + "-symbolic", size)
+    if cls:
+        image.get_style_context().add_class(cls)
+    return image
+
+
+def button(child, cls, on_click=None, tip=None):
+    """A button holding a widget, or a centred label when child is text."""
+    widget = Gtk.Button()
+    widget.add(child if isinstance(child, Gtk.Widget) else label(child, xalign=0.5))
+    add_classes(widget, cls)
+    if on_click:
+        widget.connect("clicked", lambda *_: on_click())
+    if tip:
+        widget.set_tooltip_text(tip)
+    return widget
+
+
+def box(*kids, v=False, gap=0, cls=None):
+    """A box of the given children, skipping None; children that expand get the extra space."""
+    widget = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if v else Gtk.Orientation.HORIZONTAL, spacing=gap)
+    for kid in kids:
+        if kid is not None:
+            grow = kid.get_vexpand() if v else kid.get_hexpand()
+            widget.pack_start(kid, grow, grow, 0)
+    add_classes(widget, cls)
+    return widget
+
+
+def name_and_icon(lead, name, sub=None):
+    """An icon, then a name with small text under it; the names take the spare width."""
+    names = box(label(name, "name"), label(sub, "sub") if sub else None, v=True)
+    names.set_valign(Gtk.Align.CENTER)
+    inner = box(icon(lead, cls="lead"), names, gap=12)
+    return inner, names
+
+
+def row(lead, name, sub=None, tail=None, on=False, on_click=None):
+    """One tappable line: icon, name, small text under it, and something at the end."""
+    inner, names = name_and_icon(lead, name, sub)
+    if tail:
+        end = icon(tail, Gtk.IconSize.SMALL_TOOLBAR, "tail") if isinstance(tail, str) else tail
+        inner.pack_end(end, False, False, 0)
+    inner.child_set_property(names, "expand", True)
+    inner.child_set_property(names, "fill", True)
+    return button(inner, "row" + (" on" if on else ""), on_click)
+
+
+def slider(lead, value, changed, mute=None, muted=False):
+    """Icon (a mute button when given), a slider and the number. changed(level) runs off the main thread."""
+    scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+    scale.set_draw_value(False)
+    scale.set_value(value)
+    scale.set_hexpand(True)
+    number = label(f"{round(value)}%", "value", xalign=1.0)
+    pending = {"id": 0}  # the timer that applies the last move
+
+    def moved(widget):
+        level = round(widget.get_value())
+        number.set_text(f"{level}%")
+        if pending["id"]:
+            GLib.source_remove(pending["id"])
+
+        # Apply only once the slider rests for a moment, not on every step of a drag.
+        def apply():
+            pending["id"] = 0
+            later(lambda: changed(level))
+            return False
+
+        pending["id"] = GLib.timeout_add(40, apply)
+
+    scale.connect("value-changed", moved)
+    head = button(icon(lead), "round", mute, "Mute") if mute else icon(lead)
+    if muted:
+        scale.set_sensitive(False)
+    return box(head, scale, number, gap=8), scale
+
+
+def switch(active, toggled):
+    widget = Gtk.Switch()
+    widget.set_active(active)
+    widget.set_valign(Gtk.Align.CENTER)
+
+    def state_set(_widget, state):
+        toggled(state)
+        return False  # let the switch move
+
+    widget.connect("state-set", state_set)
+    return widget
+
+
+class Panel:
+    """Base: a card with a header and a body that can be rebuilt."""
+
+    title, glyph, width, where = "", "", 360, "right"
+
+    def __init__(self, host):
+        self.host = host
+        self.body = box(v=True)
+        self.open_key = None  # the row whose extra controls are showing
+        self.busy = {}  # row key -> text shown while something happens
+
+    def header(self, sub=None, end=()):
+        titles = box(label(self.title, "title"), label(sub, "sub") if sub else None, v=True)
+        head = box(icon(self.glyph), titles, gap=10, cls="head")
+        for widget in reversed(end):
+            head.pack_end(widget, False, False, 0)
+        return head
+
+    def build(self):
+        raise NotImplementedError
+
+    def refresh(self):
+        """Fetch the state in the background, then draw it."""
+        later(self.fetch, self.draw)
+
+    def fetch(self):
+        return None
+
+    def draw(self, state):
+        for kid in self.body.get_children():
+            self.body.remove(kid)
+        for widget in self.widgets(state):
+            if widget is not None:
+                self.body.pack_start(widget, False, False, 0)
+        self.body.show_all()
+        self.host.fit()
+        return False
+
+    def widgets(self, state):
+        return []
+
+    def toggle_more(self, key):
+        self.open_key = None if self.open_key == key else key
+        self.redraw()
+
+    def redraw(self):
+        if getattr(self, "last", None) is not None:
+            self.draw(self.last)
+
+    def tick(self):
+        """Called every few seconds while open; skip while the user is typing."""
+        if self.open_key is None and not self.busy:
+            self.refresh()
+
+    def launch(self, *cmd):
+        """Start a program and close the panel."""
+        spawn(*cmd)
+        self.host.close()
+
+
+class Wifi(Panel):
+    title, glyph = "Wi-Fi", "network-wireless"
+
+    def build(self):
+        self.errors = {}  # network name -> what went wrong last time
+        later(lambda: run("nmcli", "device", "wifi", "rescan"))
+        self.refresh()
+        return self.body
+
+    def fetch(self):
+        devices = [line.split(":") for line in out("nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device").splitlines()]
+        wifi = any(d[0] == "wifi" for d in devices)
+        radio = out("nmcli", "radio", "wifi") == "enabled"
+        wired = next((d[2] for d in devices if d[0] == "ethernet" and d[1] == "connected"), None)
+        connections = out("nmcli", "-t", "-f", "NAME,TYPE", "connection", "show").splitlines()
+        saved = {
+            line.rsplit(":", 1)[0].replace("\\:", ":") for line in connections if line.endswith(":802-11-wireless")
+        }
+        nets, seen = [], set()
+        if wifi and radio:
+            listing = out(
+                "nmcli", "-t", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "device", "wifi", "list", "--rescan", "no"
+            )
+            for line in listing.splitlines():
+                parts = re.split(r"(?<!\\):", line, maxsplit=3)
+                if len(parts) < 4:
+                    continue
+                used, signal_strength, security, ssid = parts
+                ssid = ssid.replace("\\:", ":").replace("\\\\", "\\")
+                if not ssid or ssid in seen:
+                    continue
+                seen.add(ssid)
+                nets.append(
+                    {
+                        "ssid": ssid,
+                        "signal": int(signal_strength or 0),
+                        "secure": security not in ("", "--"),
+                        "used": used == "*",
+                        "saved": ssid in saved,
+                    }
+                )
+        nets.sort(key=lambda n: (not n["used"], not n["saved"], -n["signal"]))
+        self.last = {"wifi": wifi, "radio": radio, "wired": wired, "nets": nets}
+        return self.last
+
+    def set_radio(self, on):
+        self.busy["radio"] = True
+
+        def work():
+            run("nmcli", "radio", "wifi", "on" if on else "off")
+            if on:
+                run("nmcli", "device", "wifi", "rescan")
+
+        def done(_):
+            self.busy.pop("radio", None)
+            GLib.timeout_add(1500, once(self.refresh))
+
+        later(work, done)
+        return True
+
+    def widgets(self, s):
+        connected = next((n["ssid"] for n in s["nets"] if n["used"]), None)
+        sub = connected or ("Off" if not s["radio"] else "Not connected")
+        refresh = button(icon("view-refresh", Gtk.IconSize.SMALL_TOOLBAR), "round", self.rescan, "Look for networks")
+        if s["wifi"]:
+            yield self.header(sub, [refresh, switch(s["radio"], self.set_radio)])
+        else:
+            yield self.header("No Wi-Fi found", [])
+        if s["wired"]:
+            yield row("network-wired", "Wired", "Connected", on=True)
+        if not s["wifi"]:
+            yield label('The Wi-Fi chip was not found. Run "tern doctor" in a terminal to see why.', "note", wrap=True)
+        elif not s["radio"]:
+            yield label("Wi-Fi is off.", "note")
+        else:
+            if not s["nets"]:
+                yield label("Looking for networks…", "note")
+            for n in s["nets"][:9]:
+                yield from self.network(n)
+            yield box(cls="sep")
+            yield self.more_row("hidden", "Join a hidden network", "list-add")
+            if self.open_key == "hidden":
+                yield self.hidden_form()
+
+    def network(self, n):
+        """A network's row, and its extra controls when it is open."""
+        if n["signal"] > 75:
+            level = "excellent"
+        elif n["signal"] > 50:
+            level = "good"
+        elif n["signal"] > 25:
+            level = "ok"
+        else:
+            level = "weak"
+        key = n["ssid"]
+        sub = self.busy.get(key) or ("Connected" if n["used"] else "Saved" if n["saved"] else None)
+        if key in self.busy:
+            tail = Gtk.Spinner(active=True)
+        else:
+            tail = "network-wireless-encrypted" if n["secure"] and not n["used"] else None
+
+        def click():
+            if key in self.busy:
+                return
+            if n["used"] or (n["secure"] and not n["saved"]):
+                self.toggle_more(key)
+            else:
+                self.connect(n)
+
+        yield row(f"network-wireless-signal-{level}", n["ssid"], sub, tail, on=n["used"], on_click=click)
+        if self.open_key == key:
+            if n["used"]:
+                yield box(
+                    button(
+                        "Disconnect",
+                        "quiet",
+                        lambda: self.act(key, "Disconnecting…", "nmcli", "connection", "down", "id", key),
+                    ),
+                    button(
+                        "Forget",
+                        "quiet",
+                        lambda: self.act(key, "Forgetting…", "nmcli", "connection", "delete", "id", key),
+                    ),
+                    gap=8,
+                    cls="more",
+                )
+            else:
+                yield self.password_form(n)
+
+    def more_row(self, key, text, glyph):
+        return row(glyph, text, on_click=lambda: self.toggle_more(key))
+
+    def password_form(self, n, note=None):
+        entry = Gtk.Entry(visibility=False, placeholder_text="Password", hexpand=True)
+        entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+        show = button(
+            icon("view-reveal", Gtk.IconSize.SMALL_TOOLBAR),
+            "round",
+            lambda: entry.set_visibility(not entry.get_visibility()),
+            "Show password",
+        )
+
+        def go():
+            self.join(n, entry.get_text())
+
+        entry.connect("activate", lambda *_: go())
+        GLib.idle_add(once(entry.grab_focus))
+        bad = self.errors.get(n["ssid"])
+        problem = label(bad, "note bad", wrap=True) if bad else None
+        return box(problem, box(entry, show, button("Join", "go", go), gap=6), v=True, gap=4, cls="more")
+
+    def hidden_form(self):
+        name = Gtk.Entry(placeholder_text="Network name", hexpand=True)
+        password = Gtk.Entry(visibility=False, placeholder_text="Password (if any)", hexpand=True)
+
+        def go():
+            network = {"ssid": name.get_text().strip(), "secure": bool(password.get_text()), "hidden": True}
+            self.join(network, password.get_text())
+
+        password.connect("activate", lambda *_: go())
+        name.connect("activate", lambda *_: password.grab_focus())
+        GLib.idle_add(once(name.grab_focus))
+        return box(name, box(password, button("Join", "go", go), gap=6), v=True, gap=6, cls="more")
+
+    def rescan(self):
+        later(lambda: run("nmcli", "device", "wifi", "rescan"), lambda _: GLib.timeout_add(2500, once(self.refresh)))
+
+    def connect(self, n):
+        self.act(n["ssid"], "Connecting…", "nmcli", "connection", "up", "id", n["ssid"], fail=lambda: self.ask_again(n))
+
+    def ask_again(self, n):
+        self.errors[n["ssid"]] = "That didn't work. Check the password and try again."
+        self.open_key = n["ssid"]
+
+    def join(self, n, password):
+        ssid = n["ssid"]
+        if not ssid:
+            return
+        cmd = ["nmcli", "device", "wifi", "connect", ssid]
+        if password:
+            cmd += ["password", password]
+        if n.get("hidden"):
+            cmd += ["hidden", "yes"]
+        self.open_key = None
+        self.errors.pop(ssid, None)
+
+        def failed():
+            run("nmcli", "connection", "delete", "id", ssid)  # don't keep a profile with a wrong password
+            self.ask_again({**n, "saved": False})
+
+        self.act(ssid, "Connecting…", *cmd, fail=failed, timeout=45)
+
+    def act(self, key, doing, *cmd, fail=None, timeout=30):
+        """Run cmd in the background, showing `doing` on the row meanwhile."""
+        self.busy[key] = doing
+        self.open_key = None
+        self.redraw()
+
+        def done(result):
+            self.busy.pop(key, None)
+            if not result[0] and fail:
+                fail()
+            self.refresh()
+
+        later(lambda: run(*cmd, timeout=timeout), done)
+
+
+# The icon bluetoothctl gives a device -> the icon shown for it
+BLUETOOTH_GLYPHS = {
+    "audio-headset": "audio-headset",
+    "audio-headphones": "audio-headphones",
+    "audio-card": "audio-speakers",
+    "input-keyboard": "input-keyboard",
+    "input-mouse": "input-mouse",
+    "input-tablet": "input-tablet",
+    "input-gaming": "input-gaming",
+    "phone": "phone",
+    "computer": "computer",
+}
+
+
+class Bluetooth(Panel):
+    title, glyph = "Bluetooth", "bluetooth-active"
+
+    def build(self):
+        self.found = {}
+        self.scanning = False
+        self.refresh()
+        return self.body
+
+    def fetch(self):
+        have = bool(glob.glob("/sys/class/bluetooth/hci*"))
+        powered = have and "Powered: yes" in out("bluetoothctl", "show")
+        devices = []
+        if powered:
+            for line in out("bluetoothctl", "devices").splitlines():
+                match = re.match(r"Device (\S+) (.*)", line)
+                if not match:
+                    continue
+                info = out("bluetoothctl", "info", match[1])
+                battery = re.search(r"Battery Percentage: \S+ \((\d+)\)", info)
+                kind = re.search(r"Icon: (\S+)", info)
+                devices.append(
+                    {
+                        "mac": match[1],
+                        "name": match[2],
+                        "paired": "Paired: yes" in info,
+                        "connected": "Connected: yes" in info,
+                        "battery": battery and int(battery[1]),
+                        "kind": kind[1] if kind else "",
+                    }
+                )
+        self.last = {"have": have, "powered": powered, "devices": devices}
+        return self.last
+
+    def set_power(self, on):
+        def work():
+            run("rfkill", "unblock", "bluetooth")
+            run("bluetoothctl", "power", "on" if on else "off")
+
+        later(work, lambda _: self.refresh())
+        return True
+
+    def glyph_for(self, kind):
+        return BLUETOOTH_GLYPHS.get(kind, "bluetooth-active")
+
+    def widgets(self, s):
+        if not s["have"]:
+            yield self.header("Not ready")
+            yield label(
+                "The T100TA's Bluetooth needs one file from Broadcom that Tern may not ship. "
+                "Tern can fetch it for you (0.4 MB).",
+                "note",
+                wrap=True,
+            )
+            yield box(button("Get it now", "go", self.fetch_firmware), cls="more")
+            return
+        paired = [d for d in s["devices"] if d["paired"]]
+        connected = [d["name"] for d in paired if d["connected"]]
+        searching = Gtk.Spinner(active=True) if self.scanning else icon("view-refresh", Gtk.IconSize.SMALL_TOOLBAR)
+        search = button(searching, "round", self.scan, "Look for devices")
+        sub = ", ".join(connected) if connected else "On" if s["powered"] else "Off"
+        if s["powered"]:
+            yield self.header(sub, [search, switch(s["powered"], self.set_power)])
+        else:
+            yield self.header(sub, [switch(False, self.set_power)])
+        if not s["powered"]:
+            yield label("Bluetooth is off.", "note")
+            return
+        if paired:
+            yield label("YOUR DEVICES", "section")
+        for d in paired:
+            yield from self.device(d)
+        # Devices without a name show their address; they are rarely what anyone is looking for.
+        nearby = [
+            d for d in s["devices"] if not d["paired"] and not re.fullmatch(r"([0-9A-F]{2}-){5}[0-9A-F]{2}", d["name"])
+        ]
+        if nearby or self.scanning:
+            yield label("NEARBY", "section")
+        for d in nearby:
+            yield from self.device(d)
+        if not paired and not nearby and not self.scanning:
+            yield label("No devices yet. Put yours in pairing mode, then press the search button.", "note", wrap=True)
+        yield button("More Bluetooth settings", "link", lambda: self.launch("blueman-manager"))
+
+    def device(self, d):
+        """A device's row, and its extra controls when it is open."""
+        key = d["mac"]
+        if d["connected"]:
+            state = "Connected" + (f", battery {d['battery']}%" if d["battery"] is not None else "")
+        else:
+            state = "Not connected" if d["paired"] else "Tap to pair"
+        sub = self.busy.get(key) or state
+        tail = Gtk.Spinner(active=True) if key in self.busy else None
+
+        def click():
+            if key in self.busy:
+                return
+            if d["paired"]:
+                self.toggle_more(key)
+            else:
+                self.act(
+                    key,
+                    "Pairing…",
+                    ["bluetoothctl", "--agent", "NoInputNoOutput", "pair", key],
+                    ["bluetoothctl", "trust", key],
+                    ["bluetoothctl", "connect", key],
+                )
+
+        yield row(self.glyph_for(d["kind"]), d["name"], sub, tail, on=d["connected"], on_click=click)
+        if self.open_key == key:
+            if d["connected"]:
+                first = button(
+                    "Disconnect", "quiet", lambda: self.act(key, "Disconnecting…", ["bluetoothctl", "disconnect", key])
+                )
+            else:
+                first = button("Connect", "go", lambda: self.act(key, "Connecting…", ["bluetoothctl", "connect", key]))
+            forget = button("Forget", "quiet", lambda: self.act(key, "Forgetting…", ["bluetoothctl", "remove", key]))
+            yield box(first, forget, gap=8, cls="more")
+
+    def act(self, key, doing, *cmds):
+        """Run the commands in turn in the background, stopping at the first that fails."""
+        self.busy[key] = doing
+        self.open_key = None
+        self.redraw()
+
+        def work():
+            for cmd in cmds:
+                ok, text = run(*cmd, timeout=30)
+                if not ok or "Failed" in text:
+                    return False
+            return True
+
+        def done(ok):
+            self.busy.pop(key, None)
+            if not ok:
+                spawn(
+                    "notify-send",
+                    "-a",
+                    "Tern",
+                    "Bluetooth",
+                    "That didn't work. Check the device is in pairing mode and close by, "
+                    "or try More Bluetooth settings.",
+                )
+            self.refresh()
+
+        later(work, done)
+
+    def scan(self):
+        """Look for devices for 20 seconds, redrawing as they turn up."""
+        if self.scanning:
+            return
+        self.scanning = True
+        self.redraw()
+        proc = subprocess.Popen(
+            ["bluetoothctl", "--timeout", "20", "scan", "on"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+
+        def poll():
+            if proc.poll() is None and self.host.current is self:
+                self.refresh()
+                return True
+            self.scanning = False
+            self.refresh()
+            return False
+
+        GLib.timeout_add(2500, poll)
+
+    def tick(self):
+        if not self.scanning:
+            super().tick()
+
+    def fetch_firmware(self):
+        self.launch(
+            "foot",
+            "--app-id=tern-float",
+            "--title=Bluetooth",
+            "sh",
+            "-c",
+            'tern bluetooth-firmware; echo; read -rp "Press Enter to close. " _',
+        )
+
+
+class Sound(Panel):
+    title, glyph = "Sound", "audio-volume-high"
+    SINK, SOURCE = "@DEFAULT_AUDIO_SINK@", "@DEFAULT_AUDIO_SOURCE@"
+
+    def build(self):
+        self.refresh()
+        return self.body
+
+    def fetch(self):
+        def volume(device):
+            """(level in percent or None, muted)"""
+            text = out("wpctl", "get-volume", device)
+            match = re.search(r"([\d.]+)", text)
+            return (round(float(match[1]) * 100) if match else None), "MUTED" in text
+
+        sinks = []
+        try:
+            data = json.loads(out("pactl", "-f", "json", "list", "sinks") or "[]")
+            sinks = [{"name": s["name"], "desc": s.get("description") or s["name"]} for s in data]
+        except ValueError:
+            pass
+        self.last = {
+            "out": volume(self.SINK),
+            "mic": volume(self.SOURCE),
+            "sinks": sinks,
+            "default": out("pactl", "get-default-sink"),
+        }
+        return self.last
+
+    def widgets(self, s):
+        level, muted = s["out"]
+        yield self.header(next((k["desc"] for k in s["sinks"] if k["name"] == s["default"]), None) or "No sound device")
+        if level is None:
+            yield label("No speakers or headphones were found.", "note", wrap=True)
+        else:
+            if muted:
+                glyph = "audio-volume-muted"
+            elif level > 66:
+                glyph = "audio-volume-high"
+            elif level > 33:
+                glyph = "audio-volume-medium"
+            else:
+                glyph = "audio-volume-low"
+            yield slider(
+                glyph,
+                min(level, 100),
+                lambda v: run("wpctl", "set-volume", self.SINK, f"{v}%"),
+                mute=lambda: self.mute(self.SINK),
+                muted=muted,
+            )[0]
+        mic, mic_muted = s["mic"]
+        if mic is not None:
+            yield slider(
+                "microphone-sensitivity-muted" if mic_muted else "audio-input-microphone",
+                min(mic, 100),
+                lambda v: run("wpctl", "set-volume", self.SOURCE, f"{v}%"),
+                mute=lambda: self.mute(self.SOURCE),
+                muted=mic_muted,
+            )[0]
+        if len(s["sinks"]) > 1:
+            yield label("PLAY THROUGH", "section")
+            for sink in s["sinks"]:
+                on = sink["name"] == s["default"]
+                yield row(
+                    "audio-headphones" if "headphone" in sink["desc"].lower() else "audio-speakers",
+                    sink["desc"],
+                    tail="object-select" if on else None,
+                    on=on,
+                    on_click=lambda sink=sink: self.use(sink["name"]),
+                )
+        yield button("Sound settings", "link", lambda: self.launch("pavucontrol"))
+
+    def use(self, sink):
+        later(lambda: run("pactl", "set-default-sink", sink), lambda _: self.refresh())
+
+    def mute(self, device):
+        later(lambda: run("wpctl", "set-mute", device, "toggle"), lambda _: self.refresh())
+
+    def tick(self):
+        pass
+
+
+class Display(Panel):
+    title, glyph = "Display", "display-brightness"
+
+    def build(self):
+        self.refresh()
+        return self.body
+
+    def fetch(self):
+        self.last = {
+            "level": brightness(),
+            "night": run("pgrep", "-u", str(os.getuid()), "-x", "gammastep")[0],
+            "locked": (RUNTIME / "rotation-lock").exists(),
+            "tablet": read(RUNTIME / "tablet-active") == "on",
+        }
+        return self.last
+
+    def widgets(self, s):
+        yield self.header(f"Brightness {s['level']}%" if s["level"] is not None else None)
+        if s["level"] is None:
+            yield label("This screen's brightness can't be changed from here.", "note", wrap=True)
+        else:
+            yield slider("display-brightness", s["level"], set_brightness)[0]
+        yield self.option(
+            "night-light", "Night light", "Warmer colours at night", s["night"], lambda on: spawn("tern", "nightlight")
+        )
+        yield self.option(
+            "tablet",
+            "Tablet mode",
+            "Touch keyboard and gestures",
+            s["tablet"],
+            lambda on: spawn("tern", "tablet", "on" if on else "off"),
+        )
+        yield self.option(
+            "object-rotate-right",
+            "Rotation lock",
+            "Keep the screen as it is",
+            s["locked"],
+            lambda on: spawn("tern", "rotate", "lock"),
+        )
+        yield box(
+            button("Theme", "link", lambda: self.launch("tern", "theme")),
+            button("Wallpaper", "link", lambda: self.launch("tern", "wallpaper")),
+            button("Screens", "link", lambda: self.launch("wdisplays")),
+            gap=4,
+        )
+
+    def option(self, glyph, name, sub, active, toggled):
+        """A row with a switch at the end; the panel looks again shortly after it is flipped."""
+        inner, names = name_and_icon(glyph, name, sub)
+        inner.set_hexpand(True)
+        inner.child_set_property(names, "expand", True)
+        inner.child_set_property(names, "fill", True)
+
+        def flipped(on):
+            toggled(on)
+            GLib.timeout_add(600, once(self.refresh))
+
+        inner.pack_end(switch(active, flipped), False, False, 0)
+        widget = box(inner, cls="row")
+        widget.get_style_context().add_class("option")
+        inner.set_margin_start(8)
+        inner.set_margin_end(8)
+        inner.set_margin_top(6)
+        inner.set_margin_bottom(6)
+        return widget
+
+    def tick(self):
+        pass
+
+
+class Battery(Panel):
+    title, glyph = "Battery", "battery-good"
+
+    def build(self):
+        self.refresh()
+        return self.body
+
+    def fetch(self):
+        battery = next(iter(sorted(glob.glob("/sys/class/power_supply/BAT*"))), None)
+        if not battery:
+            self.last = None
+            return None
+
+        def number(key):
+            return int(read(f"{battery}/{key}") or 0)
+
+        now = number("energy_now") or number("charge_now")
+        full = number("energy_full") or number("charge_full")
+        design = number("energy_full_design") or number("charge_full_design")
+        rate = abs(number("power_now") or number("current_now"))
+        status = read(f"{battery}/status")
+        hours = None
+        if rate:
+            if status == "Charging":
+                hours = (full - now) / rate
+            elif status == "Discharging":
+                hours = now / rate
+        self.last = {
+            "level": number("capacity"),
+            "status": status,
+            "hours": hours,
+            "health": round(full * 100 / design) if design else None,
+            "watts": (number("power_now") or 0) / 1e6,
+            "bright": brightness(),
+        }
+        return self.last
+
+    def widgets(self, s):
+        if s is None:
+            yield self.header("No battery found")
+            return
+
+        def span(hours):
+            whole, minutes = int(hours), round((hours % 1) * 60)
+            return f"{whole} h {minutes} min" if whole else f"{minutes} min"
+
+        what = {
+            "Charging": "Charging" + (f", full in {span(s['hours'])}" if s["hours"] else ""),
+            "Discharging": "On battery" + (f", about {span(s['hours'])} left" if s["hours"] else ""),
+            "Full": "Fully charged",
+            "Not charging": "Plugged in, not charging",
+        }.get(s["status"], s["status"])
+        if s["status"] == "Charging":
+            self.glyph = "battery-full-charging"
+        elif s["level"] > 80:
+            self.glyph = "battery-full"
+        elif s["level"] > 40:
+            self.glyph = "battery-good"
+        elif s["level"] > 15:
+            self.glyph = "battery-low"
+        else:
+            self.glyph = "battery-caution"
+        yield self.header(what)
+        big = box(label(str(s["level"]), "big-number"), label("%", "value"), gap=4)
+        big.set_margin_start(8)
+        yield big
+        bar = Gtk.LevelBar.new_for_interval(0, 100)
+        bar.set_value(s["level"])
+        bar.set_margin_start(8)
+        bar.set_margin_end(8)
+        bar.set_margin_bottom(6)
+        yield bar
+        facts = []
+        if s["health"]:
+            facts.append(f"Battery health {s['health']}%")
+        if s["watts"] and s["status"] == "Discharging":
+            facts.append(f"Using {s['watts']:.1f} W")
+        if facts:
+            yield label(" · ".join(facts), "note")
+        if s["bright"] is not None:
+            yield label("SCREEN", "section")
+            yield slider("display-brightness", s["bright"], set_brightness)[0]
+
+
+class Power(Panel):
+    title, glyph = "", "system-shutdown"
+    ACTIONS = (  # glyph, label, `tern power` verb
+        ("system-lock-screen", "Lock", "lock"),
+        ("weather-clear-night", "Sleep", "suspend"),
+        ("system-reboot", "Restart", "restart"),
+        ("system-shutdown", "Shut down", "off"),
+        ("system-log-out", "Log out", "logout"),
+    )
+
+    def build(self):
+        uptime = float(read("/proc/uptime", "0").split()[0])
+        hours, minutes = int(uptime // 3600), int(uptime % 3600 // 60)
+        who = os.environ.get("USER", "")
+        try:
+            import pwd
+
+            who = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0] or who
+        except (KeyError, ImportError):
+            pass
+        up = f"Up {hours} h {minutes} min" if hours else f"Up {minutes} min"
+        head = box(icon("avatar-default"), box(label(who, "title"), label(up, "sub"), v=True), gap=10, cls="head")
+        grid = Gtk.Box(spacing=6, homogeneous=True)
+        for glyph, name, verb in self.ACTIONS:
+            content = box(icon(glyph, Gtk.IconSize.DND), label(name, xalign=0.5), v=True)
+            grid.pack_start(button(content, "big", lambda verb=verb: self.do(verb)), True, True, 0)
+        self.body.pack_start(head, False, False, 0)
+        self.body.pack_start(grid, False, False, 0)
+        GLib.idle_add(once(grid.get_children()[0].grab_focus))
+        return self.body
+
+    def do(self, verb):
+        self.host.close()
+        GLib.timeout_add(120, once(lambda: spawn("tern", "power", verb)))
+
+    def tick(self):
+        pass
+
+
+class Calendar(Panel):
+    title, glyph, width, where = "", "x-office-calendar", 320, "centre"
+
+    def build(self):
+        now = datetime.datetime.now()
+        titles = box(label(now.strftime("%A"), "title"), label(now.strftime("%-d %B %Y"), "sub"), v=True)
+        head = box(icon(self.glyph), titles, gap=10, cls="head")
+        cal = Gtk.Calendar()
+        cal.set_display_options(Gtk.CalendarDisplayOptions.SHOW_HEADING | Gtk.CalendarDisplayOptions.SHOW_DAY_NAMES)
+        self.body.pack_start(head, False, False, 0)
+        self.body.pack_start(cal, False, False, 0)
+        GLib.idle_add(once(cal.grab_focus))
+        return self.body
+
+    def tick(self):
+        pass
+
+
+KINDS = {
+    "wifi": Wifi,
+    "bluetooth": Bluetooth,
+    "sound": Sound,
+    "display": Display,
+    "battery": Battery,
+    "power": Power,
+    "calendar": Calendar,
+}
+
+
+class Host:
+    """The windows: one panel at a time, over a see-through scrim that closes it when tapped."""
+
+    def __init__(self):
+        self.current = self.win = self.scrim = None
+        self.idle = 0  # the timer that quits after a while without panels
+        self.ticker = 0
+        self.css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+    def theme(self):
+        name = read(CONFIG / "theme", DEFAULT)
+        try:
+            self.css.load_from_data(template("panel.css", palette(name if theme_dir(name) else DEFAULT)).encode())
+        except Exception as e:  # a broken user theme must not stop the panel
+            print("tern panel:", e, file=sys.stderr)
+
+    def layer(self, win, layer, keyboard_mode):
+        LS.init_for_window(win)
+        LS.set_namespace(win, "tern-panel")
+        LS.set_layer(win, layer)
+        LS.set_keyboard_mode(win, keyboard_mode)
+        screen = win.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual:
+            win.set_visual(visual)
+        win.set_app_paintable(True)
+
+    def show(self, name):
+        """Open the named panel, or close it if it is the one showing."""
+        if self.current and self.current.name == name:
+            return self.close()
+        self.close()
+        self.theme()
+        if self.idle:
+            GLib.source_remove(self.idle)
+            self.idle = 0
+        panel = KINDS[name](self)
+        panel.name = name
+        self.current = panel
+
+        # Everything below the bar: a click there closes the panel. The bar itself stays clickable.
+        scrim = Gtk.Window()
+        self.layer(scrim, LS.Layer.TOP, LS.KeyboardMode.NONE)
+        for edge in (LS.Edge.TOP, LS.Edge.BOTTOM, LS.Edge.LEFT, LS.Edge.RIGHT):
+            LS.set_anchor(scrim, edge, True)
+        scrim.get_style_context().add_class("scrim")
+        scrim.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.TOUCH_MASK)
+        scrim.connect("button-press-event", lambda *_: self.close())
+        scrim.connect("touch-event", lambda _w, ev: ev.type == Gdk.EventType.TOUCH_BEGIN and self.close())
+        scrim.show_all()
+        self.scrim = scrim
+
+        win = Gtk.Window()
+        self.layer(win, LS.Layer.OVERLAY, LS.KeyboardMode.EXCLUSIVE)
+        LS.set_anchor(win, LS.Edge.TOP, True)
+        LS.set_margin(win, LS.Edge.TOP, 6)
+        if panel.where == "right":
+            LS.set_anchor(win, LS.Edge.RIGHT, True)
+            LS.set_margin(win, LS.Edge.RIGHT, 6)
+        win.get_style_context().add_class("panel")
+        win.connect("key-press-event", self.key)
+        card = box(v=True, cls="card")
+        card.set_size_request(panel.width, -1)
+        card.pack_start(panel.build(), False, False, 0)
+        win.add(card)
+        win.show_all()
+        self.win = win
+        self.ticker = GLib.timeout_add_seconds(6, self.tick)
+        return False
+
+    def tick(self):
+        if self.current:
+            self.current.tick()
+            return True
+        return False
+
+    def fit(self):
+        if self.win:
+            self.win.resize(1, 1)  # shrink to the content after a list gets shorter
+
+    def key(self, _w, ev):
+        if ev.keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+    def close(self):
+        for win in (self.win, self.scrim):
+            if win:
+                win.destroy()
+        if self.ticker:
+            GLib.source_remove(self.ticker)
+        self.win = self.scrim = self.current = None
+        self.ticker = 0
+        if not self.idle:
+            self.idle = GLib.timeout_add_seconds(IDLE, self.quit)
+        return False
+
+    def quit(self):
+        Gtk.main_quit()
+        return False
+
+
+def listen(host):
+    """Read panel names from the pipe; keep a writer open so it never reports end-of-file."""
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileNotFoundError):
+        FIFO.unlink()
+    os.mkfifo(FIFO, 0o600)
+    fd = os.open(FIFO, os.O_RDONLY | os.O_NONBLOCK)
+    keep = os.open(FIFO, os.O_WRONLY)
+    partial = b""  # an unfinished line from the last read
+
+    def ready(*_):
+        nonlocal partial
+        try:
+            partial += os.read(fd, 1024)
+        except OSError as e:
+            if e.errno != errno.EAGAIN:
+                raise
+        *lines, partial = partial.split(b"\n")
+        for line in lines:
+            name = line.decode(errors="replace").strip()
+            if name in KINDS:
+                host.show(name)
+        return True
+
+    GLib.io_add_watch(fd, GLib.PRIORITY_DEFAULT, GLib.IO_IN, ready)
+    return keep
+
+
+def main():
+    name = sys.argv[1] if len(sys.argv) > 1 else "wifi"
+    if name not in KINDS:
+        sys.exit(f"Usage: tern panel {'|'.join(PANELS)}")
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    lock = open(RUNTIME / "panel.lock", "w")  # noqa: SIM115 (held open, and locked, for the life of the process)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:  # another one is starting: hand it the name instead
+        for _ in range(30):
+            try:
+                fd = os.open(FIFO, os.O_WRONLY | os.O_NONBLOCK)
+                os.write(fd, f"{name}\n".encode())
+                return
+            except OSError:
+                time.sleep(0.1)
+        return
+    host = Host()
+    listen(host)
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, host.quit)
+    host.show(name)
+    Gtk.main()
+    with contextlib.suppress(OSError):
+        FIFO.unlink()
+
+
+if __name__ == "__main__":
+    main()

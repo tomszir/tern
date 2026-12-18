@@ -1,0 +1,222 @@
+#!/usr/bin/python3 -I
+# Runs in the background: tiling, tablet mode, rotation and battery warnings
+"""tern daemon: the session's helper, started by Sway and running until it exits.
+
+It splits new windows along the longer side, switches tablet mode when the keyboard dock comes or
+goes (`tern tablet` and SIGUSR1 ask it to look again), turns the screen with the accelerometer in
+tablet mode, keeps touch mapped to the built-in screen and warns when the battery runs low.
+"""
+
+import contextlib
+import glob
+import os
+import pathlib
+import re
+import select
+import signal
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "/usr/lib/tern")
+from ternlib import RUNTIME, Sway, builtin_output
+
+DOCKS = {("0b05", "17e0"), ("0b05", "1807"), ("0b05", "8502")}  # T100TA, T100TAF, T100 Chi
+TURN = {"normal": "normal", "left-up": "270", "right-up": "90", "bottom-up": "180"}
+
+
+def read(path, default=""):
+    try:
+        return pathlib.Path(path).read_text().strip()
+    except OSError:
+        return default
+
+
+def notify(title, body, urgency="normal", tag="tern-battery"):
+    """A notification that replaces the last one with the same tag."""
+    replaces = f"string:x-canonical-private-synchronous:{tag}"
+    subprocess.Popen(["notify-send", "-a", "Tern", "-u", urgency, "-h", replaces, title, body])
+
+
+class Daemon:
+    def __init__(self):
+        RUNTIME.mkdir(parents=True, exist_ok=True)
+        (RUNTIME / "daemon.pid").write_text(str(os.getpid()))
+        self.sway = Sway()
+        self.events = self.sway.subscribe("window", "input", "output", "shutdown")
+        self.is_t100 = read("/sys/class/dmi/id/product_name").upper().startswith("T100")
+        self.tablet = None
+        self.sensor = None
+        self.turned = "normal"
+        self.warned = 101  # the level at the last warning; above 100 means none this discharge
+        self.screen = None
+        self.wake_r, self.wake_w = os.pipe()
+        os.set_blocking(self.wake_w, False)
+        # SIGUSR1 means "look at tablet mode again"; the wake-up pipe gets select() to notice it.
+        signal.set_wakeup_fd(self.wake_w)
+        signal.signal(signal.SIGUSR1, lambda *_: None)
+
+    def tile(self):
+        """Split the focused window along its longer side, so windows spiral inwards."""
+
+        def walk(node, parent=None):
+            if node.get("focused"):
+                return node, parent
+            for c in node.get("nodes", []):
+                hit = walk(c, node)
+                if hit:
+                    return hit
+
+        hit = walk(self.sway.tree())
+        if not hit or not hit[1]:
+            return
+        node, parent = hit
+        if node.get("type") != "con" or node.get("nodes") or node.get("fullscreen_mode"):
+            return
+        if parent.get("layout") in ("tabbed", "stacked"):
+            return
+        want = "splith" if node["rect"]["width"] >= node["rect"]["height"] else "splitv"
+        if parent.get("layout") != want:
+            self.sway.run(want)
+
+    def undocked(self):
+        """Is the keyboard dock away? It shows up as a USB device."""
+        for vendor in glob.glob("/sys/bus/usb/devices/*/idVendor"):
+            if (read(vendor), read(vendor.replace("idVendor", "idProduct"))) in DOCKS:
+                return False
+        return True
+
+    def wants_tablet(self):
+        """Tablet mode as chosen with `tern tablet`, or on auto from the dock or the tablet-mode switch."""
+        choice = read(RUNTIME / "tablet", "auto")
+        if choice in ("on", "off"):
+            return choice == "on"
+        if self.is_t100:
+            return self.undocked()
+        return read(RUNTIME / "tablet-switch") == "on"
+
+    def sync(self):
+        """Switch tablet mode on or off when the wish has changed."""
+        on = self.wants_tablet()
+        if on == self.tablet:
+            return
+        first, self.tablet = self.tablet is None, on
+        (RUNTIME / "tablet-active").write_text("on" if on else "off")
+        if on:
+            subprocess.Popen(["tern", "osk", "warm"])
+            self.start_sensor()
+        else:
+            self.stop_sensor()
+            if not first:
+                subprocess.Popen(["tern", "osk", "stop"])
+                self.rotate("normal")
+        if not first:
+            if on:
+                notify("Tablet mode", "Swipe up from the bottom edge for the keyboard.", tag="tern-tablet")
+            else:
+                notify("Laptop mode", "Screen rotation is off.", tag="tern-tablet")
+        subprocess.run(["pkill", "-RTMIN+8", "-x", "waybar"], check=False)
+
+    def start_sensor(self):
+        try:
+            self.sensor = subprocess.Popen(
+                ["stdbuf", "-oL", "monitor-sensor", "--accel"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=0,
+            )
+        except OSError:
+            self.sensor = None
+
+    def stop_sensor(self):
+        if self.sensor:
+            self.sensor.terminate()
+            self.sensor.wait()
+            self.sensor = None
+
+    def rotate(self, way):
+        """Turn the built-in screen to match the way the tablet is held, unless rotation is locked."""
+        if way not in TURN or (RUNTIME / "rotation-lock").exists():
+            return
+        out = builtin_output(self.sway.outputs())
+        if out and out.get("transform", "normal") != TURN[way]:
+            self.sway.run(f"output {out['name']} transform {TURN[way]}")
+            self.turned = way
+            subprocess.Popen(["tern", "gestures", way])
+
+    def map_touch(self):
+        """Keep the touch screen mapped to the built-in screen when outputs change."""
+        out = builtin_output(self.sway.outputs())
+        if out and out["name"] != self.screen:
+            self.screen = out["name"]
+            self.sway.run(f"input type:touch map_to_output {self.screen}")
+
+    def battery(self):
+        """Warn at 15% and 8%, and suspend at 4%, once each per discharge."""
+        for supply in glob.glob("/sys/class/power_supply/*"):
+            if read(supply + "/type") != "Battery" or read(supply + "/scope") == "Device":
+                continue
+            try:
+                level = int(read(supply + "/capacity"))
+            except ValueError:
+                continue
+            if read(supply + "/status") != "Discharging":
+                self.warned = 101
+                return
+            if level <= 4 and self.warned > 4:
+                notify("Going to sleep", "The battery is nearly empty.", "critical")
+                time.sleep(4)
+                subprocess.run(["systemctl", "suspend"], check=False)
+            elif level <= 8 and self.warned > 8:
+                notify(f"Battery at {level}%", "Plug in now. Tern will sleep at 4%.", "critical")
+            elif level <= 15 and self.warned > 15:
+                notify(f"Battery at {level}%", "Time to find the charger.")
+            else:
+                return
+            self.warned = level
+            return
+
+    def loop(self):
+        """Wait on Sway events, the sensor and the wake-up pipe; check the battery every minute."""
+        self.map_touch()
+        self.sync()
+        self.tile()
+        next_battery = time.monotonic() + 8
+        tile_at = None
+        while True:
+            fds = [self.events, self.wake_r] + ([self.sensor.stdout] if self.sensor else [])
+            timeout = max(0, min(next_battery, tile_at or next_battery) - time.monotonic())
+            ready, _, _ = select.select(fds, [], [], timeout)
+            if self.wake_r in ready:
+                os.read(self.wake_r, 64)
+                self.sync()
+            if self.sensor and self.sensor.stdout in ready:
+                text = os.read(self.sensor.stdout.fileno(), 4096).decode(errors="replace")
+                if not text:
+                    self.stop_sensor()
+                ways = re.findall(r"orientation(?: changed)?: ([a-z-]+)", text)
+                if ways:
+                    self.rotate(ways[-1])
+            if self.events in ready:
+                kind, ev = Sway.read(self.events)
+                kind &= 0x7FFFFFFF  # the high bit only marks it as an event
+                # 3 window, 21 input, 1 output, 6 shutdown. Tiling waits a moment for a burst of events to settle.
+                if kind == 3 and ev.get("change") in ("focus", "new", "close", "floating", "move"):
+                    tile_at = time.monotonic() + 0.05
+                elif kind == 21 and ev.get("change") in ("added", "removed"):
+                    self.sync()
+                elif kind == 1:
+                    self.map_touch()
+                elif kind == 6:
+                    return
+            if tile_at and time.monotonic() >= tile_at:
+                tile_at = None
+                self.tile()
+            if time.monotonic() >= next_battery:
+                self.battery()
+                next_battery = time.monotonic() + 60
+
+
+# Sway going away ends the session, and the daemon with it.
+with contextlib.suppress(ConnectionError, BrokenPipeError, KeyboardInterrupt):
+    Daemon().loop()

@@ -1,0 +1,22 @@
+[org.gnome.desktop.interface]
+gtk-theme='Tern'
+icon-theme='Tern'
+cursor-theme='Adwaita'
+font-name='Tern Sans 11'
+document-font-name='Tern Sans 11'
+monospace-font-name='Tern Mono 11'
+color-scheme='prefer-dark'
+font-hinting='slight'
+
+[org.gnome.desktop.wm.preferences]
+button-layout=':close'
+
+[org.xfce.mousepad.preferences.view]
+color-scheme='tern'
+font-name='Tern Mono 11'
+use-default-monospace-font=false
+show-line-numbers=true
+highlight-current-line=true
+auto-indent=true
+insert-spaces=true
+tab-width=4

@@ -1,0 +1,12 @@
+@define-color bg {{bg}};
+@define-color bg2 {{bg2}};
+@define-color bg3 {{bg3}};
+@define-color line {{line}};
+@define-color fg {{fg}};
+@define-color dim {{dim}};
+@define-color accent {{accent}};
+@define-color sel {{sel}};
+@define-color selfg {{selfg}};
+@define-color warm {{warm}};
+button, #custom-menu, #custom-update, #custom-power, #custom-osk, #tray, #backlight, #pulseaudio, #bluetooth, #network, #battery, #custom-record { border-radius: {{radius}}px; }
+tooltip { border-radius: {{radius}}px; }

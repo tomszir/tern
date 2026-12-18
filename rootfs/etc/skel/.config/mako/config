@@ -1,0 +1,21 @@
+include=~/.config/tern/current/mako.conf
+font=Tern Sans 11
+width=340
+height=160
+margin=8
+padding=13,15
+border-size=2
+max-visible=4
+default-timeout=5000
+group-by=app-name,summary
+max-icon-size=52
+icon-border-radius=8
+layer=overlay
+anchor=top-right
+format=<b>%s</b>\n%b
+
+[app-name=Tern]
+group-by=none
+
+[mode=do-not-disturb]
+invisible=1

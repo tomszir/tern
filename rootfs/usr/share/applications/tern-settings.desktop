@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Hardware Check
+GenericName=What works and what does not
+Keywords=doctor;diagnose;wifi problem;
+Exec=tern term doctor
+Icon=tern-settings
+Categories=Settings;

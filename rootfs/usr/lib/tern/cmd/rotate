@@ -1,0 +1,33 @@
+#!/bin/bash
+# Turn the screen a quarter, or: tern rotate lock
+#
+#   tern rotate        turn the screen a quarter clockwise
+#   tern rotate lock   stop (or let) the screen follow the motion sensor
+# No strict mode: with no screen found, the exit status is swaymsg's, as before.
+
+run=${XDG_RUNTIME_DIR:?}/tern
+
+if [ "$1" = lock ]; then
+  if [ -e "$run/rotation-lock" ]; then
+    rm -f "${run:?}/rotation-lock"
+    message='Rotation unlocked'
+  else
+    touch "$run/rotation-lock"
+    message='Rotation locked'
+  fi
+  exec notify-send -a Tern -h string:x-canonical-private-synchronous:tern-tablet "$message"
+fi
+
+# The built-in screen if there is one, else the first active output.
+read -r output transform < <(swaymsg -t get_outputs | jq -r 'map(select(.active)) | (map(select(.name|test("^(eDP|DSI|LVDS)")))+.)[0] | "\(.name) \(.transform)"')
+
+case $transform in
+  normal) new_transform=90 up=right-up ;;
+  90) new_transform=180 up=bottom-up ;;
+  180) new_transform=270 up=left-up ;;
+  *) new_transform=normal up=normal ;;
+esac
+
+swaymsg output "$output" transform "$new_transform" > /dev/null || exit
+# Swipes are read in screen directions, so lisgd has to know which way is up now.
+exec setsid -f tern gestures "$up"

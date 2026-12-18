@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Wallpaper
+GenericName=Use your own picture
+Keywords=background;picture;
+Exec=tern wallpaper
+Icon=tern-wallpaper
+Categories=Settings;

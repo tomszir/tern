@@ -1,0 +1,21 @@
+// The top bar. Colours come from the current theme.
+{
+  "layer": "top", "position": "top", "height": 38, "spacing": 0, "reload_style_on_change": true,
+  "modules-left": ["custom/menu", "sway/workspaces", "sway/mode"],
+  "modules-center": ["clock"],
+  "modules-right": ["tray", "custom/osk", "backlight", "pulseaudio", "bluetooth", "network", "battery", "custom/update", "custom/power"],
+
+  "custom/menu": { "format": "@@tern@@", "tooltip-format": "Command bar", "on-click": "tern launcher", "on-click-right": "tern keys" },
+  "sway/workspaces": { "persistent-workspaces": { "1": [], "2": [], "3": [], "4": [] }, "disable-scroll": true },
+  "sway/mode": { "format": "{}" },
+  "clock": { "format": "{:%a %d %b   %H:%M}", "tooltip-format": "<tt>{calendar}</tt>", "calendar": { "mode": "month", "weeks-pos": "", "on-scroll": 1 }, "actions": { "on-scroll-up": "shift_up", "on-scroll-down": "shift_down" }, "on-click": "tern panel calendar" },
+  "tray": { "icon-size": 18, "spacing": 10 },
+  "custom/osk": { "format": "@@keyboard@@", "tooltip-format": "On-screen keyboard\nRight-click: tablet mode", "on-click": "tern osk toggle", "on-click-right": "tern tablet toggle" },
+  "backlight": { "format": "<span size='118%'>@@sun@@</span> {percent}", "tooltip-format": "Brightness {percent}%", "on-scroll-up": "tern brightness up", "on-scroll-down": "tern brightness down", "on-click": "tern panel display" },
+  "pulseaudio": { "format": "<span size='118%'>{icon}</span> {volume}", "format-muted": "<span size='118%'>@@mute@@</span>", "format-icons": { "headphone": "@@headphones@@", "default": ["@@vol0@@", "@@vol1@@", "@@vol2@@"] }, "tooltip-format": "{desc}, {volume}%", "on-click": "tern panel sound", "on-click-right": "tern volume mute", "on-scroll-up": "tern volume up", "on-scroll-down": "tern volume down" },
+  "bluetooth": { "format": "@@bluetooth@@", "format-off": "@@btoff@@", "format-disabled": "@@btoff@@", "format-no-controller": "", "format-connected": "@@bton@@", "tooltip-format": "Bluetooth", "tooltip-format-connected": "{device_enumerate}", "tooltip-format-enumerate-connected": "{device_alias}", "tooltip-format-enumerate-connected-battery": "{device_alias}, {device_battery_percentage}%", "on-click": "tern panel bluetooth" },
+  "network": { "interval": 8, "format-wifi": "<span size='118%'>{icon}</span> {essid}", "format-ethernet": "<span size='118%'>@@ethernet@@</span>", "format-linked": "<span size='118%'>@@wifi0@@</span>", "format-disconnected": "<span size='118%'>@@wifioff@@</span>", "format-disabled": "<span size='118%'>@@wifioff@@</span>", "format-icons": ["@@wifi0@@", "@@wifi1@@", "@@wifi2@@", "@@wifi3@@", "@@wifi3@@"], "max-length": 16, "tooltip-format-wifi": "{essid}, {signalStrength}%\n{ipaddr}", "tooltip-format-ethernet": "{ifname}\n{ipaddr}", "tooltip-format-disconnected": "Not connected", "on-click": "tern panel wifi" },
+  "battery": { "interval": 30, "states": { "warning": 20, "critical": 10 }, "format": "<span size='118%'>{icon}</span> {capacity}%", "format-charging": "<span size='118%'>@@batcharge@@</span> {capacity}%", "format-plugged": "<span size='118%'>@@batcharge@@</span> {capacity}%", "format-critical": "<span size='118%'>@@batwarn@@</span> {capacity}%", "format-icons": ["@@batempty@@", "@@batlow@@", "@@batmid@@", "@@batfull@@", "@@batfull@@"], "tooltip-format": "{timeTo}\n{power:.1f} W", "on-click": "tern panel battery" },
+  "custom/update": { "exec": "tern update --status", "return-type": "json", "interval": 3600, "signal": 9, "on-click": "tern term update" },
+  "custom/power": { "format": "@@power@@", "tooltip-format": "Power", "on-click": "tern panel power" }
+}

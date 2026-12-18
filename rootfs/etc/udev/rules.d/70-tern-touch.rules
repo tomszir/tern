@@ -1,0 +1,2 @@
+# Give the person at the screen, and nobody else, access to the touchscreen for swipe gestures.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", TAG+="uaccess", SYMLINK+="input/touchscreen"

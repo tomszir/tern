@@ -1,0 +1,5 @@
+include ../tern/current/zathurarc
+set font "Tern Sans 11"
+set selection-clipboard clipboard
+set recolor false
+set guioptions "s"

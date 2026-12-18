@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome
+GenericName=First steps
+Keywords=help;start;guide;
+Exec=foot --app-id=tern-float --title=Welcome tern welcome
+Icon=tern-welcome
+Categories=Settings;

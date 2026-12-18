@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=On-screen Keyboard
+GenericName=Show or hide
+Keywords=touch;type;virtual;
+Exec=tern osk
+Icon=tern-keyboard
+Categories=Settings;

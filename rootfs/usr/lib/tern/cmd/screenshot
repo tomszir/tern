@@ -1,0 +1,29 @@
+#!/bin/bash
+# Screenshot (area|screen), saved to Pictures and copied
+#
+#   tern screenshot [area|screen]
+# No strict mode: a missing theme file should not stop a screenshot.
+
+dir=$(xdg-user-dir PICTURES 2> /dev/null || echo ~/Pictures)/Screenshots
+mkdir -p "$dir"
+file="$dir/$(date +'%Y-%m-%d %H.%M.%S').png"
+. ~/.config/tern/current/shell.sh
+
+case ${1:-area} in
+  area)
+    # Drawing no area (Escape) cancels quietly.
+    area=$(slurp -b 00000088 -c "${TERN_ACCENT}ff" -w 2) || exit 0
+    grim -g "$area" "$file" || exit 1
+    ;;
+  screen)
+    sleep .3
+    grim "$file" || exit 1
+    ;;
+  *)
+    echo 'Usage: tern screenshot area|screen' >&2
+    exit 2
+    ;;
+esac
+
+wl-copy --type image/png < "$file"
+notify-send -a Tern -i "$file" 'Screenshot saved' "Copied, and kept in Pictures/Screenshots."

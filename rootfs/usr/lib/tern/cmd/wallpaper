@@ -1,0 +1,40 @@
+#!/bin/bash
+# Use your own picture (tern wallpaper FILE|reset)
+#
+#   tern wallpaper         pick one from Pictures
+#   tern wallpaper FILE    use this one
+#   tern wallpaper reset   go back to the theme's own
+# No strict mode: the theme is applied again even if changing the link failed, as before.
+
+own=$HOME/.config/tern/wallpaper
+
+theme_wallpaper_first() {
+  echo 'Theme wallpaper'
+  cat
+}
+
+case $1 in
+  reset) rm -f "${own:?}" ;;
+  '')
+    pictures=$(xdg-user-dir PICTURES)
+    pick=$(
+      find "$pictures" -maxdepth 3 -iregex '.*\.\(png\|jpe?g\)' -printf '%P\n' 2> /dev/null |
+        sort |
+        theme_wallpaper_first |
+        fuzzel --dmenu --prompt='Wallpaper  ' --width=50
+    ) || exit 0
+    [ "$pick" ] || exit 0
+    if [ "$pick" = 'Theme wallpaper' ]; then
+      rm -f "${own:?}"
+    else
+      ln -sfn "$pictures/$pick" "$own"
+    fi
+    ;;
+  *)
+    file=$(realpath -e "$1") || exit 1
+    ln -sfn "$file" "$own"
+    ;;
+esac
+
+# Applying the theme is what puts the wallpaper on screen.
+exec tern theme "$(tern theme current)"

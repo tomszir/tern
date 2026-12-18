@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Screenshot
+GenericName=Pick an area
+Keywords=capture;snip;print;
+Exec=tern screenshot area
+Icon=tern-screenshot
+Categories=Settings;

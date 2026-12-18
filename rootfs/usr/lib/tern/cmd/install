@@ -1,0 +1,161 @@
+#!/bin/bash
+# Put Tern on this tablet (only from the USB session)
+#
+#   tern install   ask the questions, then hand over to /usr/lib/tern/install-disk
+# No strict mode: every step handles its own failure (most by leaving through quit).
+
+. ~/.config/tern/current/shell.sh
+squashfs=/run/live/medium/live/filesystem.squashfs
+
+title() {
+  clear
+  echo
+  gum style --foreground "$TERN_ACCENT" --bold --margin '0 3' "$1"
+  if [ "$2" ]; then
+    gum style --foreground "$TERN_DIM" --margin '0 3' --width 78 "$2"
+  fi
+  echo
+}
+
+quit() {
+  echo
+  gum style --margin '0 3' "${1:-Nothing was changed.}"
+  echo
+  read -rsn1 -p '   Press any key to close.'
+  exit "${2:-0}"
+}
+
+# The lists below put the likely choices on top.
+layouts_us_first() {
+  echo 'English (US)  (us)'
+  grep -v '(us)$'
+}
+locales_english_first() {
+  printf 'en_GB.UTF-8\nen_US.UTF-8\n'
+  grep -vE '^en_(GB|US)\.'
+}
+
+# "tern" is the USB session's own user, which the installed system will not have, so it may be taken again.
+user_name_free() {
+  [[ $1 =~ ^[a-z][a-z0-9_-]*$ ]] || return 1
+  if [ "$1" != tern ] && getent passwd "$1" > /dev/null; then
+    return 1
+  fi
+  ! getent group "$1" 2> /dev/null | grep -qv '^tern:'
+}
+
+[ -e "$squashfs" ] || quit 'The installer only runs from the Tern USB stick.' 1
+
+# Never offer the stick itself. A stick written whole has no parent disk, so then it is the device itself.
+live_disk=$(lsblk -no PKNAME "$(findmnt -no SOURCE /run/live/medium)" 2> /dev/null | head -1)
+if [ -z "$live_disk" ]; then
+  live_disk=$(basename "$(findmnt -no SOURCE /run/live/medium)")
+fi
+
+declare -A disk_of
+rows=()
+while read -r name size ro type; do
+  [ "$type" = disk ] || continue
+  [ "$ro" = 0 ] || continue
+  [ "$name" != "$live_disk" ] || continue
+  [ "$size" -ge 7000000000 ] || continue
+  case $name in
+    zram* | loop* | sr* | fd* | *boot[0-9] | *rpmb) continue ;;
+  esac
+  model=$(lsblk -dno MODEL "/dev/$name" | xargs)
+  kind=$(cat "/sys/block/$name/device/type" 2> /dev/null)
+  case $kind in
+    MMC) label='Built-in storage' ;;
+    SD) label='microSD card' ;;
+    *) label=${model:-Disk} ;;
+  esac
+  existing_os=$(lsblk -nro FSTYPE "/dev/$name" | awk '/ntfs|BitLocker/{w=1}/ext4|btrfs/{l=1}END{if(w)print ", has Windows";else if(l)print ", has Linux"}')
+  row="$label, $((size / 1000000000)) GB$existing_os  ($name)"
+  disk_of[$row]=$name
+  rows+=("$row")
+done < <(lsblk -bdnro NAME,SIZE,RO,TYPE)
+[ ${#rows[@]} -gt 0 ] || quit 'No disk of 7 GB or more was found.' 1
+
+title 'Where should Tern go?' 'The whole disk will be erased, including Windows and its recovery files. Copy anything you want to keep first.'
+pick=$(gum choose --height $((${#rows[@]} + 4)) --no-show-help --cursor ' › ' --header '' "${rows[@]}" 'Cancel') || quit
+if [ "$pick" = Cancel ]; then
+  quit
+fi
+disk=${disk_of[$pick]}
+[ "$disk" ] || quit
+
+title 'Who is this tablet for?'
+while :; do
+  full_name=$(gum input --prompt '   Your name    › ' --placeholder '' --value "$full_name" --char-limit 40) || quit
+  # Colons and commas would break the passwd line the name goes into.
+  [[ $full_name =~ ^[^:,]+$ ]] && break
+done
+suggested_user=$(iconv -t ASCII//TRANSLIT <<< "${full_name%% *}" 2> /dev/null | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
+[[ $suggested_user =~ ^[a-z] ]] || suggested_user=me
+while :; do
+  user=$(gum input --prompt '   User name    › ' --placeholder '' --value "$suggested_user" --char-limit 30) || quit
+  user_name_free "$user" && break
+  gum style --foreground "$TERN_ACCENT" --margin '0 3' 'Use lowercase letters and numbers, starting with a letter. Some names are taken by the system.'
+done
+while :; do
+  pass=$(gum input --password --placeholder '' --prompt '   Password     › ') || quit
+  [ "$pass" ] || continue
+  again=$(gum input --password --placeholder '' --prompt '   Once more    › ') || quit
+  [ "$pass" = "$again" ] && break
+  gum style --foreground "$TERN_ACCENT" --margin '0 3' 'Those two did not match.'
+done
+while :; do
+  tablet_name=$(gum input --prompt '   Tablet name  › ' --placeholder '' --value t100) || quit
+  [[ $tablet_name =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$ ]] && break
+done
+
+title 'Keyboard layout' 'Type to search.'
+# base.lst has "code  description" lines; show "description  (code)" so people can search by name.
+layout=$(
+  awk '/^! layout/{f=1;next}/^!/{f=0}f&&NF{c=$1;$1="";sub(/^ /,"");print $0"  ("c")"}' /usr/share/X11/xkb/rules/base.lst |
+    sort |
+    layouts_us_first |
+    gum filter --height 12 --placeholder 'English (US)'
+) || quit
+layout=${layout##*(}
+layout=${layout%)}
+
+title 'Time zone' 'Type a city to search.'
+zone=$(timedatectl list-timezones | gum filter --height 12 --placeholder 'London') || quit
+
+title 'Dates, numbers and sorting' 'Type a language code to search. The menus stay in English.'
+locale=$(
+  awk '/UTF-8$/{print $1}' /usr/share/i18n/SUPPORTED |
+    grep -v '@' |
+    grep -F UTF-8 |
+    locales_english_first |
+    gum filter --height 12 --placeholder 'en_GB'
+) || quit
+if [ -z "$layout" ] || [ -z "$zone" ] || [ -z "$locale" ]; then
+  quit
+fi
+
+title 'Ready to install' "$(printf 'Disk: %s\nUser: %s (%s)\nTablet name: %s\nKeyboard: %s   Time zone: %s   Formats: %s' "$pick" "$full_name" "$user" "$tablet_name" "$layout" "$zone" "$locale")"
+gum style --foreground "$TERN_ACCENT" --margin '0 3' 'Everything on this disk will be erased. This cannot be undone.'
+echo
+confirmation=$(gum input --prompt '   Type ERASE to start  › ' --placeholder '') || quit
+[ "$confirmation" = ERASE ] || quit
+
+pkill -x swayidle # keep the screen on and the tablet awake until this is done
+title 'Installing Tern' 'This takes a few minutes. Keep the charger connected.'
+# The password reaches install-disk in a private file, not on a command line that ps would show.
+secret=$(mktemp)
+chmod 600 "$secret"
+printf '%s:%s\n' "$user" "$pass" > "$secret"
+unset pass again
+sudo systemd-inhibit --what=sleep:idle:handle-lid-switch --who=Tern --why='Installing' \
+  /usr/lib/tern/install-disk "$disk" "$user" "$full_name" "$tablet_name" "$layout" "$zone" "$locale" "$secret"
+install_status=$?
+rm -f "${secret:?}"
+[ "$install_status" = 0 ] || quit 'The installation stopped. The message above says why, and the full log is in /tmp/tern-install.log.' 1
+
+title 'Tern is installed' 'Restart, then pull out the USB stick when the screen goes dark.'
+if gum confirm --affirmative 'Restart' --negative 'Later' 'Restart now?'; then
+  systemctl reboot
+fi
+exit 0

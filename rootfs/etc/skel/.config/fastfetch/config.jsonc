@@ -1,0 +1,6 @@
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": { "type": "raw", "source": "~/.config/tern/current/logo.six", "width": 22, "height": 9, "color": { "1": "white", "2": "red" }, "padding": { "top": 1, "left": 2, "right": 4 } },
+  "display": { "separator": "  ", "color": { "keys": "blue" }, "key": { "width": 11 } },
+  "modules": [ "break", { "type": "os", "format": "{name} {version}" }, { "type": "host", "format": "{name}" }, "kernel", { "type": "cpu", "format": "{name}" }, { "type": "memory", "format": "{used} of {total}" }, { "type": "disk", "folders": "/", "format": "{size-used} of {size-total}" }, "packages", "uptime", "battery", "break", { "type": "colors", "symbol": "circle", "paddingLeft": 11 } ]
+}

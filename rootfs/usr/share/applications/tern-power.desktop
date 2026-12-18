@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Shut Down
+GenericName=Turn the tablet off
+Keywords=poweroff;halt;
+Exec=tern power off
+Icon=tern-power
+Categories=Settings;

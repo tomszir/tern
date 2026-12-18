@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Wi-Fi
+GenericName=Connect to a network
+Keywords=network;internet;wireless;
+Exec=tern wifi
+Icon=tern-wifi
+Categories=Settings;

@@ -1,0 +1,38 @@
+#!/bin/bash
+# Volume (up|down|mute|mic)
+#
+#   tern volume up|down|mute|mic
+# No strict mode: the popup should still show if one wpctl step failed.
+
+osd='string:x-canonical-private-synchronous:tern-osd'
+
+case $1 in
+  up)
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
+    wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
+    ;;
+  down) wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- ;;
+  mute) wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
+  mic)
+    wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+    if wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -q MUTED; then
+      message='Microphone off'
+    else
+      message='Microphone on'
+    fi
+    exec notify-send -a Tern -t 1200 -h "$osd" "$message"
+    ;;
+  *)
+    echo 'Usage: tern volume up|down|mute|mic' >&2
+    exit 2
+    ;;
+esac
+
+volume=$(wpctl get-volume @DEFAULT_AUDIO_SINK@) || exit 1
+percent=$(awk '{printf "%d", $2*100+.5}' <<< "$volume")
+if [[ $volume == *MUTED* ]]; then
+  text=Muted
+else
+  text="Volume $percent%"
+fi
+notify-send -a Tern -t 1200 -h "$osd" -h int:value:"$percent" "$text"

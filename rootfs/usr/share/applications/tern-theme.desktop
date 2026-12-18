@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Theme
+GenericName=Change the look of everything
+Keywords=colour;color;dark;light;appearance;
+Exec=tern theme
+Icon=tern-theme
+Categories=Settings;

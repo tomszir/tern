@@ -1,0 +1,26 @@
+#!/bin/sh
+# The Broadcom Wi-Fi chip can hang after sleep. Unloading its driver around sleep avoids that.
+#
+#   Run by systemd-sleep as: tern-wifi pre|post ACTION
+# No strict mode: if the driver will not unload, sleep goes ahead anyway and this still exits 0.
+
+marker=/run/tern-wifi-reset
+
+# With the driver not loaded there is nothing to unload, but on the way back the marker still decides.
+if [ ! -d /sys/module/brcmfmac ] && [ "$1" != post ]; then
+  exit 0
+fi
+
+case $1 in
+  pre)
+    touch "$marker"
+    modprobe -r brcmfmac_wcc brcmfmac 2> /dev/null
+    ;;
+  post)
+    # Only load the driver again if this script unloaded it.
+    [ -e "$marker" ] || exit 0
+    rm -f "$marker"
+    modprobe brcmfmac
+    ;;
+esac
+exit 0

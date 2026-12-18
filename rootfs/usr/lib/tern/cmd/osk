@@ -1,0 +1,62 @@
+#!/bin/bash
+# On-screen keyboard (toggle|show|hide|stop)
+#
+#   tern osk [toggle|show|hide|stop]
+#   tern osk warm      start it hidden, so it shows at once later
+#   tern osk restyle   restart it hidden with the theme's new colours
+# No strict mode: most steps may fail on purpose (no keyboard running yet, nothing to refocus).
+
+# Keys go to the focused window, so if a container has the focus, walk down to a window inside it.
+refocus() {
+  for _ in 1 2 3 4; do
+    swaymsg -t get_tree | jq -e '[..|objects|select(.focused==true)][0]|(.nodes|length)>0' > /dev/null || break
+    swaymsg -q focus child || break
+  done
+}
+
+keyboard_pid() { pgrep -u "$UID" -x wvkbd-mobintl | head -1; }
+
+start() {
+  . ~/.config/tern/current/shell.sh
+  local style_args
+  read -ra style_args <<< "$TERN_OSK_ARGS"
+  setsid -f wvkbd-mobintl "$@" -L 260 -H 300 --fn 'Tern Sans 17' "${style_args[@]}" > /dev/null 2>&1
+}
+
+pid=$(keyboard_pid)
+case ${1:-toggle} in
+  toggle)
+    if [ "$pid" ]; then
+      kill -RTMIN "$pid"
+    else
+      start
+    fi
+    ;;
+  show)
+    refocus
+    if [ "$pid" ]; then
+      kill -USR2 "$pid"
+    else
+      start
+    fi
+    ;;
+  hide)
+    if [ "$pid" ]; then
+      kill -USR1 "$pid"
+    fi
+    ;;
+  warm)
+    if [ -z "$pid" ]; then
+      start --hidden
+    fi
+    ;;
+  stop) pkill -u "$UID" -x wvkbd-mobintl ;;
+  restyle)
+    if [ "$pid" ]; then
+      kill "$pid"
+      sleep .2
+      start --hidden
+    fi
+    ;;
+esac
+exit 0

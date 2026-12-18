@@ -1,0 +1,19 @@
+# --- base
+systemd systemd-sysv systemd-timesyncd systemd-zram-generator dbus dbus-user-session udev init apt apt-utils sudo locales tzdata console-setup keyboard-configuration kbd
+bash-completion cabextract less nano- man-db curl ca-certificates gnupg- file zip unzip xz-utils zstd bzip2 procps psmisc iproute2 iputils-ping pciutils usbutils kmod whiptail- rfkill e2fsprogs dosfstools fdisk parted rsync logrotate libpam-systemd polkitd pkexec earlyoom libnss-myhostname
+# --- boot
+linux-image-amd64 initramfs-tools live-boot live-boot-initramfs-tools squashfs-tools plymouth grub-efi-ia32 grub-efi-ia32-bin grub-efi-amd64-bin grub2-common efibootmgr
+# --- T100TA hardware
+intel-microcode firmware-brcm80211 firmware-intel-sound firmware-realtek firmware-atheros wireless-regdb iio-sensor-proxy i965-va-driver vainfo mesa-va-drivers- libgl1-mesa-dri libegl1 libgles2 alsa-ucm-conf alsa-utils bluez
+# --- network and sound
+network-manager wpasupplicant pipewire pipewire-pulse pulseaudio-utils pipewire-alsa wireplumber rtkit libspa-0.2-bluetooth pavucontrol playerctl blueman
+# --- desktop
+greetd sway swaybg swayidle xwayland waybar foot foot-terminfo fuzzel mako-notifier libnotify-bin wl-clipboard cliphist grim slurp brightnessctl gammastep wvkbd lisgd jq gum lxpolkit wdisplays
+xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk xdg-user-dirs xdg-utils dconf-gsettings-backend gsettings-desktop-schemas
+libwlroots-0.18 libpcre2-8-0 libjson-c5
+# --- login and lock
+python3 python3-gi python3-gi-cairo python3-pampy gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 gir1.2-gtksessionlock-0.1 libgtk-session-lock0
+# --- looks
+adwaita-icon-theme gtk-update-icon-cache libglib2.0-bin librsvg2-common fonts-noto-core fonts-noto-color-emoji gtk2-engines-pixbuf-
+# --- apps
+firefox-esr webext-ublock-origin-firefox thunar xfconf thunar-volman thunar-archive-plugin xarchiver tumbler gvfs udisks2 mousepad micro imv mpv zathura zathura-pdf-poppler btop fastfetch git

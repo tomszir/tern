@@ -1,0 +1,26 @@
+/* Login and lock screens share this sheet. */
+* { font-family: "Tern Sans", sans-serif; color: {{fg}}; }
+window { background-color: {{bg}}; }
+.clock { font-family: "Tern Pixel", monospace; font-size: 96px; font-weight: 400; text-shadow: 0 8px 0 {{bg:rgba0.55}}; }
+.date { font-size: 20px; color: {{fg}}; text-shadow: 0 2px 0 {{bg:rgba0.7}}; }
+.card { background-color: {{bg:rgba0.94}}; border: 1px solid {{line}}; border-radius: {{radius_xl}}px; padding: 18px; }
+.avatar { background-color: {{sel}}; color: {{selfg}}; border-radius: 99px; min-width: 52px; min-height: 52px; font-size: 24px; font-weight: 500; }
+.who { font-size: 19px; font-weight: 500; }
+.hint { font-size: 14px; color: {{dim}}; }
+.hint.bad { color: {{accent}}; }
+entry { background: {{bg2}}; border: 2px solid {{line}}; border-radius: {{radius}}px; padding: 9px 13px; font-size: 18px; min-height: 28px; box-shadow: none; caret-color: {{accent}}; }
+entry:focus { border-color: {{accent}}; }
+entry selection { background: {{sel}}; color: {{selfg}}; }
+button { background: {{bg3}}; background-image: none; border: none; border-radius: {{radius}}px; box-shadow: none; text-shadow: none; padding: 9px 14px; font-size: 16px; outline-color: {{accent}}; }
+button:hover { background: {{line}}; }
+button:active, button.go { background: {{sel}}; color: {{selfg}}; }
+button.go label, button:active label { color: {{selfg}}; }
+button.icon { font-family: "Tern Icons"; font-size: 21px; padding: 10px 14px; min-width: 24px; }
+button.icon label { font-family: "Tern Icons"; }
+button.user { background: transparent; padding: 6px 8px; }
+button.user:hover { background: {{bg2}}; }
+.status { font-size: 16px; background-color: {{bg:rgba0.94}}; border: 1px solid {{line}}; border-radius: {{radius}}px; padding: 6px 12px; }
+.keys { background-color: {{bg}}; border-top: 1px solid {{line}}; padding: 8px; }
+.keys button { min-height: 42px; padding: 0; margin: 3px; font-size: 20px; background: {{bg3}}; }
+.keys button.mod { background: {{bg2}}; }
+.keys button:active, .keys button.on, .keys button.go { background: {{sel}}; }

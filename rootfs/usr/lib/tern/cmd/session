@@ -1,0 +1,31 @@
+#!/bin/bash
+# Start the desktop (used by the login screen)
+export XDG_CURRENT_DESKTOP=sway XDG_SESSION_DESKTOP=sway XDG_SESSION_TYPE=wayland
+export MOZ_ENABLE_WAYLAND=1 QT_QPA_PLATFORM='wayland;xcb' _JAVA_AWT_WM_NONREPARENTING=1
+export EDITOR=micro VISUAL=micro TERMINAL=foot MICRO_TRUECOLOR=1
+cd "$HOME" || exit 1
+run=${XDG_RUNTIME_DIR:?}/tern
+mkdir -p "$run"
+for old in fx.conf tablet tablet-active tablet-switch rotation-lock; do rm -f "${run:?}/$old"; done
+[ -d ~/.config/sway ] || cp -rnT /etc/skel "$HOME"
+xdg-user-dirs-update
+log=$run/session.log
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus; fi
+tern migrate || true # a failed one is retried at the next login
+tern theme render
+
+# Rounded corners need a working GPU. Without one, plain Sway draws everything in software.
+# (A virtual machine on a fast PC can fake one, so trying Tern out looks like the real thing.)
+gpu=
+compgen -G '/dev/dri/renderD*' > /dev/null && gpu=1
+[ -z "$gpu" ] && systemd-detect-virt -q && gpu=1 && export WLR_RENDERER_ALLOW_SOFTWARE=1
+if [ "$gpu" ] && [ -x /usr/lib/tern/swayfx ] && ! grep -qw tern.safe /proc/cmdline; then
+  cp /etc/tern/fx.conf "$run/fx.conf"
+  start=$SECONDS
+  /usr/lib/tern/swayfx > "$log" 2>&1 && exit 0
+  [ $((SECONDS - start)) -gt 10 ] && exit 1 # it ran for a while: a crash, not a bad start
+  rm -f "${run:?}/fx.conf"
+fi
+unset WLR_RENDERER_ALLOW_SOFTWARE
+export WLR_RENDERER=pixman
+exec sway > "$log" 2>&1

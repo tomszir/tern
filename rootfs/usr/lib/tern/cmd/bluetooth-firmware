@@ -1,0 +1,43 @@
+#!/bin/bash
+# Fetch the Bluetooth file that only Broadcom may hand out (T100TA)
+#
+#   tern bluetooth-firmware
+set -euo pipefail
+
+url=https://catalog.s.download.windowsupdate.com/c/msdownload/update/driver/drvs/2016/11/20851465_7b947f7cfea3f880fcc07ca284a6b91082d18225.cab
+cab_sha256=b45f7b1b82dd9377459d3b7bda4e61cab4c2b944eeedadb7421d81a8a84bd1bf
+firmware=BCM4324B3_002.004.006.0130.0161.hcd
+firmware_sha256=0236111381570e05bd1684809502acb924579505fa7070349037a5d37db96c69
+target=/usr/lib/firmware/brcm/BCM4324B3.hcd
+
+# The messages are read by the person at the tablet, so they go out as they are, without an "error:" prefix.
+die() {
+  echo "$*" >&2
+  exit 1
+}
+
+if [ -e "$target" ]; then
+  echo 'The Bluetooth file is already here.'
+  exit 0
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "${tmp:?}"' EXIT
+
+echo "Downloading Broadcom's driver from Microsoft (0.4 MB)…"
+curl -fL --retry 3 -sS -o "$tmp/bt.cab" "$url" || die 'The download failed. Check your Wi-Fi and try again.'
+echo "$cab_sha256  $tmp/bt.cab" | sha256sum -c --quiet || die 'The download is not the file Tern expects, so it was not used.'
+cabextract -q -F "$firmware" -d "$tmp" "$tmp/bt.cab"
+echo "$firmware_sha256  $tmp/$firmware" | sha256sum -c --quiet
+sudo install -Dm644 "$tmp/$firmware" "$target"
+
+# Reload the driver so it picks up the file; if it will not unload, a restart does the same.
+if sudo modprobe -r hci_uart 2> /dev/null; then
+  sudo modprobe hci_uart || true
+fi
+sleep 3
+if compgen -G '/sys/class/bluetooth/hci*' > /dev/null; then
+  echo 'Bluetooth is ready.'
+else
+  echo 'Done. Restart the tablet to use Bluetooth.'
+fi

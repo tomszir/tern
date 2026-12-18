@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Lock
+GenericName=Lock the screen
+Keywords=secure;
+Exec=tern lock
+Icon=tern-lock
+Categories=Settings;

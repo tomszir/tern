@@ -1,0 +1,73 @@
+Window.SetBackgroundTopColor(0.082, 0.094, 0.102);
+Window.SetBackgroundBottomColor(0.082, 0.094, 0.102);
+cx = Window.GetX() + Window.GetWidth() / 2;
+cy = Window.GetY() + Window.GetHeight() / 2;
+
+frames = 12;
+for (i = 0; i < frames; i++) {
+  if (i < 10) name = "bird-0" + i + ".png"; else name = "bird-" + i + ".png";
+  bird[i] = Image(name);
+}
+sprite = Sprite(bird[0]);
+sprite.SetX(cx - bird[0].GetWidth() / 2);
+top = cy - bird[0].GetHeight() / 2 - 70;
+sprite.SetY(top);
+
+word = Sprite(Image("word.png"));
+word.SetX(cx - word.GetImage().GetWidth() / 2);
+word.SetY(top + bird[0].GetHeight() - 6);
+
+track_image = Image("track.png");
+fill_image = Image("fill.png");
+track = Sprite(track_image);
+track.SetX(cx - track_image.GetWidth() / 2);
+track.SetY(top + bird[0].GetHeight() + 110);
+fill = Sprite();
+fill.SetX(cx - track_image.GetWidth() / 2);
+fill.SetY(top + bird[0].GetHeight() + 110);
+fill.SetZ(2);
+
+tick = 0;
+shown = 0;
+target = 0;
+fun refresh() {
+  tick++;
+  # three wing beats, then a short glide with the wings up
+  beat = Math.Int(tick / 4) % 48;
+  if (beat < 36) f = beat % frames; else f = 0;
+  sprite.SetImage(bird[f]);
+  shown = shown + (target - shown) * 0.06;
+  w = Math.Int(fill_image.GetWidth() * shown);
+  if (w > 6) fill.SetImage(fill_image.Scale(w, fill_image.GetHeight()));
+}
+Plymouth.SetRefreshFunction(refresh);
+
+fun progress(time, part) { if (part > target) target = part; }
+Plymouth.SetBootProgressFunction(progress);
+
+mode = Plymouth.GetMode();
+if (mode == "shutdown" || mode == "reboot") { track.SetOpacity(0); fill.SetOpacity(0); }
+
+fun message(text) {
+  m = Image.Text(text, 0.56, 0.61, 0.63);
+  msg.sprite = Sprite(m);
+  msg.sprite.SetX(cx - m.GetWidth() / 2);
+  msg.sprite.SetY(top + bird[0].GetHeight() + 140);
+}
+Plymouth.SetMessageFunction(message);
+
+fun ask(prompt, bullets) {
+  box_image = Image("entry.png");
+  ask_ui.box = Sprite(box_image);
+  bx = cx - box_image.GetWidth() / 2;
+  by = top + bird[0].GetHeight() + 96;
+  ask_ui.box.SetPosition(bx, by, 10);
+  dot = Image("bullet.png");
+  for (i = 0; i < bullets && i < 22; i++) {
+    ask_ui.dots[i] = Sprite(dot);
+    ask_ui.dots[i].SetPosition(bx + 18 + i * 14, by + 18, 11);
+  }
+}
+Plymouth.SetDisplayPasswordFunction(ask);
+fun normal() { ask_ui = NULL; }
+Plymouth.SetDisplayNormalFunction(normal);

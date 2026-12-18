@@ -1,0 +1,457 @@
+#!/usr/bin/python3 -I
+"""The way in: Tern's login screen (door greet) and lock screen (door lock).
+
+Both share one look and one built-in touch keyboard, because a tablet without
+its dock has no other way to type a password.
+"""
+
+import contextlib
+import glob
+import json
+import os
+import pathlib
+import pwd
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, "/usr/lib/tern")
+MODE = sys.argv[1] if len(sys.argv) > 1 else "greet"
+READY = None
+if MODE == "lock":  # return to the caller only once the screen is covered
+    ready_read, READY = os.pipe()
+    if os.fork():
+        os.close(READY)
+        sys.exit(0 if os.read(ready_read, 1) == b"1" else 1)
+    os.close(ready_read)
+    os.setsid()
+
+# GTK comes after the fork: a forked GTK process is not safe to use. The gi versions must be
+# chosen before anything is imported from gi.repository.
+import gi  # noqa: E402
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
+from ternlib import DEFAULT, palette, template, theme_dir  # noqa: E402
+
+STATE = pathlib.Path("/var/lib/tern")
+ICON = json.loads(pathlib.Path("/usr/share/tern/icons.json").read_text())
+DOCKS = ("17e0", "1807", "8502")  # ASUS (0b05) product ids: T100TA, T100TAF, T100 Chi
+WRONG_PASSWORD = "That password did not work"
+
+
+def read(path, default=""):
+    try:
+        return pathlib.Path(path).read_text().strip()
+    except OSError:
+        return default
+
+
+def add_classes(widget, classes):
+    """Add space-separated CSS classes to a widget."""
+    for name in classes.split():
+        widget.get_style_context().add_class(name)
+
+
+class Greetd:
+    """Talks to the greetd login daemon."""
+
+    def ask(self, **msg):
+        data = json.dumps(msg).encode()
+        self.sock.sendall(struct.pack("=I", len(data)) + data)
+        size = struct.unpack("=I", self._exact(4))[0]
+        return json.loads(self._exact(size))
+
+    def _exact(self, size):
+        buf = b""
+        while len(buf) < size:
+            part = self.sock.recv(size - len(buf))
+            if not part:
+                raise ConnectionError("greetd went away")
+            buf += part
+        return buf
+
+    def login(self, user, password):
+        """Returns None on success, or a message."""
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as self.sock:
+            self.sock.connect(os.environ["GREETD_SOCK"])
+            reply = self.ask(type="create_session", username=user)
+            while reply["type"] == "auth_message":
+                kind = reply["auth_message_type"]
+                answer = password if kind in ("secret", "visible") else None
+                reply = self.ask(type="post_auth_message_response", response=answer)
+            if reply["type"] == "success":
+                reply = self.ask(type="start_session", cmd=["tern", "session"], env=[])
+                if reply["type"] == "success":
+                    return None
+            with contextlib.suppress(ConnectionError, OSError):
+                self.ask(type="cancel_session")
+            if reply.get("error_type") == "auth_error":
+                return WRONG_PASSWORD
+            return "Could not log in: " + reply.get("description", "unknown problem")
+
+
+def check_password(user, password):
+    """Returns None if the password is right, or a message."""
+    import pam
+
+    return None if pam.pam().authenticate(user, password, service="tern-lock") else WRONG_PASSWORD
+
+
+class Keyboard(Gtk.Box):
+    """The touch keyboard: letters or symbols, with shift, backspace, space and enter.
+
+    Each row is a 20-column grid; a key's weight is how many columns it takes."""
+
+    LETTERS = ("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm")
+    SYMBOLS = ("!@#$%^&*()", "-_=+[]{}\\|", ";:'\"`~<>/", "?.,€£§°")
+
+    def __init__(self, entry, submit):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.get_style_context().add_class("keys")
+        self.entry = entry
+        self.submit = submit
+        self.shift = False
+        self.symbols = False
+        self.draw()
+
+    def key(self, text, action, weight=2, style=None):
+        button = Gtk.Button(label=text, can_focus=False)
+        add_classes(button, style or "")
+        button.connect("clicked", lambda *_: action())
+        return button, weight
+
+    def type(self, char):
+        self.entry.emit("insert-at-cursor", char)
+        if self.shift:
+            self.shift = False
+            self.draw()
+
+    def flip(self, what):
+        """Toggle shift or symbols."""
+        setattr(self, what, not getattr(self, what))
+        self.draw()
+
+    def draw(self):
+        for child in self.get_children():
+            self.remove(child)
+        rows = self.SYMBOLS if self.symbols else self.LETTERS
+        for i, row in enumerate(rows):
+            keys = [
+                self.key(c.upper() if self.shift else c, lambda c=c: self.type(c.upper() if self.shift else c))
+                for c in row
+            ]
+            if i == 3:
+                shift_style = "icon mod" + (" on" if self.shift else "")
+                keys.insert(0, self.key(ICON["shift"], lambda: self.flip("shift"), 3, shift_style))
+                keys.append(self.key(ICON["back"], lambda: self.entry.emit("backspace"), 3, "icon mod"))
+            self.add_row(keys)
+        self.add_row(
+            [
+                self.key("abc" if self.symbols else "#+=", lambda: self.flip("symbols"), 4, "mod"),
+                self.key("space", lambda: self.type(" "), 12, "mod"),
+                self.key(ICON["enter"], self.submit, 4, "icon go"),
+            ]
+        )
+        self.show_all()
+
+    def add_row(self, keys):
+        """A row of (button, weight), centred with empty labels on both sides."""
+        grid = Gtk.Grid(column_homogeneous=True)
+        total = sum(weight for _, weight in keys)
+        column = (20 - total) // 2 if total < 20 else 0
+        if column:
+            grid.attach(Gtk.Label(), 0, 0, column, 1)
+        for button, weight in keys:
+            button.set_hexpand(True)
+            grid.attach(button, column, 0, weight, 1)
+            column += weight
+        if column < 20:
+            grid.attach(Gtk.Label(), column, 0, 20 - column, 1)
+        self.pack_start(grid, True, True, 0)
+
+
+class Door(Gtk.Window):
+    """One screen: wallpaper, status bar, clock, the person and the password, and the keyboard."""
+
+    def __init__(self, unlock):
+        super().__init__()
+        self.unlock = unlock
+        self.busy = False
+        people = [p for p in pwd.getpwall() if 1000 <= p.pw_uid < 60000]
+        if MODE == "lock":
+            people = [pwd.getpwuid(os.getuid())]
+        last = read(STATE / "last-user")
+        people.sort(key=lambda p: (p.pw_name != last, p.pw_name))
+        self.people = people
+        self.who = people[0] if people else None
+        if MODE == "greet":
+            name = read(STATE / "theme", DEFAULT)
+        else:
+            name = read(pathlib.Path.home() / ".config/tern/theme", DEFAULT)
+        self.pal = palette(name if theme_dir(name) else DEFAULT)
+        css = Gtk.CssProvider()
+        css.load_from_data(template("door.css", self.pal).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        own = pathlib.Path.home() / ".config/tern/wallpaper"
+        wallpaper = str(own) if MODE == "lock" and own.exists() else self.pal["wallpaper"]
+        self.picture = GdkPixbuf.Pixbuf.new_from_file(wallpaper)
+        self.scaled = None  # (size, surface, x, y) of the wallpaper drawn at the window's size
+
+        stage = Gtk.Overlay()
+        canvas = Gtk.DrawingArea()
+        canvas.connect("draw", self.paint)
+        stage.add(canvas)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        stage.add_overlay(page)
+        self.add(stage)
+
+        page.pack_start(self.status_bar(), False, False, 0)
+
+        middle = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER, spacing=2
+        )
+        self.clock = Gtk.Label()
+        self.date = Gtk.Label(margin_bottom=26)
+        self.clock.get_style_context().add_class("clock")
+        self.date.get_style_context().add_class("date")
+        middle.pack_start(self.clock, False, False, 0)
+        middle.pack_start(self.date, False, False, 0)
+        middle.pack_start(self.card(), False, False, 0)
+        page.pack_start(middle, True, True, 0)
+
+        bottom = Gtk.Box(margin=14)
+        keyboard_button = self.icon("keyboard", "Keyboard")
+        keyboard_button.connect("clicked", lambda *_: self.keyboard(not self.keys.get_visible()))
+        bottom.pack_start(keyboard_button, False, False, 0)
+        page.pack_start(bottom, False, False, 0)
+        self.keys = Keyboard(self.entry, self.go)
+        self.keys.set_no_show_all(True)
+        self.keys.hide()
+        page.pack_start(self.keys, False, False, 0)
+
+        self.show_person()
+        self.default_hint()
+        self.tick()
+        GLib.timeout_add_seconds(1, self.tick)
+        self.entry.connect("realize", lambda e: e.grab_focus())
+        if not self.has_keyboard():
+            self.keyboard(True)
+
+    def status_bar(self):
+        """The top right: the battery, and on the login screen the power buttons."""
+        bar = Gtk.Box(spacing=8, margin=14)
+        self.battery = Gtk.Label()
+        self.battery.get_style_context().add_class("status")
+        if MODE == "greet":
+            for icon, tip, cmd in [
+                ("power", "Shut down", "poweroff"),
+                ("restart", "Restart", "reboot"),
+                ("moon", "Sleep", "suspend"),
+            ]:
+                button = self.icon(icon, tip)
+                button.connect("clicked", lambda _, c=cmd: subprocess.Popen(["systemctl", c]))
+                bar.pack_end(button, False, False, 0)
+        bar.pack_end(self.battery, False, False, 0)
+        return bar
+
+    def card(self):
+        """The person, the password entry with its button, and the hint under them."""
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        card.get_style_context().add_class("card")
+        card.set_size_request(372, -1)
+        self.person = Gtk.Box(spacing=12)
+        card.pack_start(self.person, False, False, 0)
+        row = Gtk.Box(spacing=8)
+        self.entry = Gtk.Entry(visibility=False, placeholder_text="Password", input_purpose=Gtk.InputPurpose.PASSWORD)
+        self.entry.connect("activate", self.go)
+        row.pack_start(self.entry, True, True, 0)
+        go = self.icon("arrow", "Log in" if MODE == "greet" else "Unlock")
+        go.get_style_context().add_class("go")
+        go.connect("clicked", self.go)
+        row.pack_start(go, False, False, 0)
+        card.pack_start(row, False, False, 0)
+        self.hint = Gtk.Label(xalign=0, wrap=True, max_width_chars=36)
+        self.hint.get_style_context().add_class("hint")
+        card.pack_start(self.hint, False, False, 0)
+        return card
+
+    @staticmethod
+    def has_keyboard():
+        """Is there anything to type on? The T100TA dock is a USB device."""
+        if not read("/sys/class/dmi/id/product_name").upper().startswith("T100"):
+            return True
+        return any(
+            read(vendor) == "0b05" and read(vendor.replace("idVendor", "idProduct")) in DOCKS
+            for vendor in glob.glob("/sys/bus/usb/devices/*/idVendor")
+        )
+
+    def keyboard(self, on):
+        """Show or hide the touch keyboard; the date makes room for it."""
+        self.keys.set_visible(on)
+        self.date.set_visible(not on)
+        self.entry.grab_focus_without_selecting()
+
+    def icon(self, name, tip):
+        button = Gtk.Button(label=ICON[name], tooltip_text=tip, can_focus=False)
+        button.get_style_context().add_class("icon")
+        return button
+
+    def default_hint(self):
+        live = "boot=live" in read("/proc/cmdline")
+        self.hint.set_text("Trying Tern from USB? The password is tern." if live else "")
+        self.hint.set_visible(live)
+        self.hint.set_no_show_all(not live)
+        self.hint.get_style_context().remove_class("bad")
+
+    def show_person(self):
+        for child in self.person.get_children():
+            self.person.remove(child)
+        if not self.who:
+            self.person.pack_start(Gtk.Label(label="No user account was found"), False, False, 0)
+            return
+        full = self.who.pw_gecos.split(",")[0] or self.who.pw_name
+        face = Gtk.Label(label=full[0].upper())
+        face.get_style_context().add_class("avatar")
+        who = Gtk.Label(label=full, xalign=0)
+        who.get_style_context().add_class("who")
+        self.person.pack_start(face, False, False, 0)
+        self.person.pack_start(who, True, True, 0)
+        if len(self.people) > 1:
+            button = self.icon("user", "Switch user")
+            button.connect("clicked", self.next_person)
+            self.person.pack_end(button, False, False, 0)
+        self.person.show_all()
+
+    def next_person(self, *_):
+        self.who = self.people[(self.people.index(self.who) + 1) % len(self.people)]
+        self.entry.set_text("")
+        self.default_hint()
+        self.show_person()
+
+    def paint(self, area, cr):
+        """Draw the wallpaper to cover the window, scaled once per size."""
+        width, height = area.get_allocated_width(), area.get_allocated_height()
+        factor = self.get_scale_factor()
+        if not self.scaled or self.scaled[0] != (width, height, factor):
+            picture_width, picture_height = self.picture.get_width(), self.picture.get_height()
+            k = max(width * factor / picture_width, height * factor / picture_height)
+            image = self.picture.scale_simple(
+                max(1, round(picture_width * k)), max(1, round(picture_height * k)), GdkPixbuf.InterpType.BILINEAR
+            )
+            self.scaled = (
+                (width, height, factor),
+                Gdk.cairo_surface_create_from_pixbuf(image, factor, None),
+                (width - picture_width * k / factor) / 2,
+                (height - picture_height * k / factor) / 2,
+            )
+        cr.set_source_surface(self.scaled[1], self.scaled[2], self.scaled[3])
+        cr.paint()
+
+    def tick(self):
+        """Update the clock, the date and the battery every second."""
+        now = time.localtime()
+        self.clock.set_text(time.strftime("%H:%M", now))
+        self.date.set_text(time.strftime("%A ", now) + str(now.tm_mday) + time.strftime(" %B", now))
+        battery = next(
+            (
+                supply
+                for supply in glob.glob("/sys/class/power_supply/*")
+                if read(supply + "/type") == "Battery" and read(supply + "/scope") != "Device"
+            ),
+            None,
+        )
+        self.battery.set_visible(bool(battery))
+        self.battery.set_no_show_all(not battery)
+        if battery:
+            charging = " charging" if read(battery + "/status") == "Charging" else ""
+            self.battery.set_text(read(battery + "/capacity") + "%" + charging)
+        return True
+
+    def go(self, *_):
+        """Check the password off the main thread."""
+        word = self.entry.get_text()
+        if self.busy or not self.who or not word:
+            return
+        self.busy = True
+        self.entry.set_sensitive(False)
+        user = self.who.pw_name
+
+        def work():
+            try:
+                problem = Greetd().login(user, word) if MODE == "greet" else check_password(user, word)
+            except Exception as e:
+                problem = f"Something went wrong: {e}"
+            GLib.idle_add(self.done, user, problem)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def done(self, user, problem):
+        self.busy = False
+        if problem is None:
+            if MODE == "greet":
+                with contextlib.suppress(OSError):
+                    (STATE / "last-user").write_text(user)
+            self.unlock()
+            return
+        self.entry.set_sensitive(True)
+        self.entry.set_text("")
+        self.entry.grab_focus()
+        self.hint.set_text(problem)
+        self.hint.get_style_context().add_class("bad")
+        self.hint.set_visible(True)
+
+
+def greet():
+    win = Door(Gtk.main_quit)
+    win.set_decorated(False)
+    win.set_title("Tern login")
+    win.show_all()
+    win.entry.grab_focus()
+    Gtk.main()
+
+
+def lock():
+    """Lock the session with ext-session-lock and cover every screen, including ones plugged in later."""
+    gi.require_version("GtkSessionLock", "0.1")
+    from gi.repository import GtkSessionLock
+
+    if not GtkSessionLock.is_supported():
+        sys.exit("This compositor cannot lock the screen")
+    handle = GtkSessionLock.prepare_lock()
+
+    def unlock():
+        handle.unlock_and_destroy()
+        Gdk.Display.get_default().sync()
+        Gtk.main_quit()
+
+    def locked(*_):
+        os.write(READY, b"1")
+        os.close(READY)
+
+    handle.connect("locked", locked)
+    handle.connect("finished", lambda *_: Gtk.main_quit())
+    handle.lock_lock()
+    display = Gdk.Display.get_default()
+
+    def cover(monitor):
+        win = Door(unlock)
+        handle.new_surface(win, monitor)
+        win.show_all()
+        win.entry.grab_focus()
+
+    for i in range(display.get_n_monitors()):
+        cover(display.get_monitor(i))
+    display.connect("monitor-added", lambda _, m: cover(m))
+    Gtk.main()
+
+
+if MODE == "lock":
+    lock()
+else:
+    greet()

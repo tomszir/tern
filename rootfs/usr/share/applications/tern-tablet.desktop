@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Tablet Mode
+GenericName=Rotation, gestures, touch keyboard
+Keywords=touch;dock;
+Exec=tern tablet
+Icon=tern-tablet
+Categories=Settings;

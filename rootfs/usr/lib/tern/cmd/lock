@@ -1,0 +1,9 @@
+#!/bin/bash
+# Lock the screen
+#
+#   tern lock
+set -euo pipefail
+if pgrep -u "$UID" -f 'tern/door lock' > /dev/null; then
+  exit 0
+fi
+exec /usr/lib/tern/door lock

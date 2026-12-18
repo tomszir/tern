@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Log Out
+GenericName=Back to the login screen
+Keywords=exit;sign out;
+Exec=tern power logout
+Icon=tern-logout
+Categories=Settings;

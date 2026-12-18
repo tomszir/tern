@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Tern
+Description=A tern flies while the tablet starts
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/tern
+ScriptFile=/usr/share/plymouth/themes/tern/tern.script

@@ -1,0 +1,33 @@
+# Tern: the arctic tern after dark. Black cap, grey wing, white feather, red bill.
+name   = "Tern"
+mode   = "dark"
+radius = 10
+
+bg     = "#15181a"   # windows, bar
+bg2    = "#1d2225"   # cards, menus
+bg3    = "#2a3135"   # hover, inactive controls
+line   = "#394348"   # borders
+fg     = "#e9eeee"
+dim    = "#8e9ba0"
+accent = "#ff6b52"   # text and borders in the accent
+sel    = "#d63a26"   # filled accent
+selfg  = "#ffffff"
+sea    = "#7db4cc"
+warm   = "#e0a878"
+
+black  = "#1d2225"
+red    = "#ff6b52"
+green  = "#93c295"
+yellow = "#e8bb70"
+blue   = "#7db4cc"
+magenta = "#cba0c4"
+cyan   = "#86c7c0"
+white  = "#c9d3d6"
+brblack = "#5d6a70"
+brred   = "#ff8d78"
+brgreen = "#acd6a8"
+bryellow = "#f4cf90"
+brblue  = "#9fcde1"
+brmagenta = "#dfb9d8"
+brcyan  = "#a5dcd5"
+brwhite = "#ffffff"

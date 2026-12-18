@@ -1,0 +1,35 @@
+#!/bin/bash
+# Tablet mode (toggle|on|off|auto)
+#
+#   tern tablet [toggle|on|off|auto]
+#   tern tablet switch-on|switch-off   what the hardware tablet switch reports (from sway)
+# No strict mode: before the daemon has written tablet-active, toggling still has to work.
+
+run=${XDG_RUNTIME_DIR:?}/tern
+active=$(cat "$run/tablet-active" 2> /dev/null)
+
+case ${1:-toggle} in
+  on | off | auto) echo "$1" > "$run/tablet" ;;
+  toggle)
+    if [ "$active" = on ]; then
+      echo off > "$run/tablet"
+    else
+      echo on > "$run/tablet"
+    fi
+    ;;
+  switch-on)
+    echo on > "$run/tablet-switch"
+    echo auto > "$run/tablet"
+    ;;
+  switch-off)
+    echo off > "$run/tablet-switch"
+    echo auto > "$run/tablet"
+    ;;
+  *)
+    echo 'Usage: tern tablet [toggle|on|off|auto]' >&2
+    exit 2
+    ;;
+esac
+
+# The daemon decides the mode; this wakes it to read the files again.
+kill -USR1 "$(cat "$run/daemon.pid")"

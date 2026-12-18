@@ -1,0 +1,26 @@
+#!/bin/bash
+# Power menu, or: tern power lock|suspend|restart|off|logout
+#
+#   tern power                                   open the power panel
+#   tern power lock|suspend|restart|off|logout   do it now
+set -euo pipefail
+
+power_action() {
+  case $1 in
+    lock) tern lock ;;
+    suspend) systemctl suspend ;;
+    restart) systemctl reboot ;;
+    off) systemctl poweroff ;;
+    logout) swaymsg exit ;;
+    *)
+      echo "Usage: tern power [lock|suspend|restart|off|logout]" >&2
+      return 2
+      ;;
+  esac
+}
+
+if [ $# -gt 0 ]; then
+  power_action "$1"
+  exit
+fi
+exec tern panel power

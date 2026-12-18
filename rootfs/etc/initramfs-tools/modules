@@ -1,0 +1,3 @@
+# Screen first, with the brightness controller it depends on, so the splash shows early.
+pwm-lpss-platform
+i915
