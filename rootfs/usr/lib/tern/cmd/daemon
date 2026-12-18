@@ -115,7 +115,6 @@ class Daemon:
                 notify("Tablet mode", "Swipe up from the bottom edge for the keyboard.", tag="tern-tablet")
             else:
                 notify("Laptop mode", "Screen rotation is off.", tag="tern-tablet")
-        subprocess.run(["pkill", "-RTMIN+8", "-x", "waybar"], check=False)
 
     def start_sensor(self):
         try:
