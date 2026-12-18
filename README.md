@@ -13,6 +13,7 @@
 - **One look:** four palettes colour everything, from the boot menu to Firefox. `tern theme` switches them live.
 - **Made for the tablet:** a touch keyboard, edge swipes, rotation and tablet mode when you undock, battery warnings.
 - **Panels under the bar:** Wi-Fi, Bluetooth, sound, display, battery, power and a calendar.
+- **Apps that fit:** Firefox, Thunar, foot, and Lite XL as a VSCode-like editor (Super + Shift + N), all in the theme.
 - **Light:** about 480 MB used after login, on a 2 GB tablet with a 1.3 GHz Atom.
 - **Updates itself** from this repository: `tern update`, or the arrow that appears in the bar when a release is out.
 
@@ -77,7 +78,7 @@ Start with [docs/README.md](docs/README.md). Contributions: [CONTRIBUTING.md](CO
 
 ## Credits
 
-Debian, Sway, SwayFX and scenefx (MIT), fuzzel (MIT), Iosevka (OFL, the source of Tern Mono and Tern Sans), Lucide icons (ISC), adw-gtk3 (LGPL), Symbols Nerd Font (MIT). The T100TA notes owe a lot to the [Debian wiki](https://wiki.debian.org/InstallingDebianOn/Asus/T100TA).
+Debian, Sway, SwayFX and scenefx (MIT), fuzzel (MIT), Lite XL (MIT), Iosevka (OFL, the source of Tern Mono and Tern Sans), Lucide icons (ISC), adw-gtk3 (LGPL), Symbols Nerd Font (MIT). The T100TA notes owe a lot to the [Debian wiki](https://wiki.debian.org/InstallingDebianOn/Asus/T100TA).
 
 ## License
 

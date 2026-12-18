@@ -33,10 +33,10 @@ hidden_apps=(
   org.codeberg.dnkl.foot-server org.codeberg.dnkl.footclient foot-server footclient
   thunar-settings thunar-bulk-rename thunar-volman-settings blueman-adapters blueman-manager
   org.pulseaudio.pavucontrol network.cycles.wdisplays btop micro imv imv-dir mpv xarchiver
-  org.pwmt.zathura org.pwmt.zathura-pdf-poppler org.xfce.mousepad-settings gammastep gammastep-indicator python3.13
+  org.pwmt.zathura org.pwmt.zathura-pdf-poppler org.xfce.mousepad org.xfce.mousepad-settings gammastep gammastep-indicator python3.13
 )
 # desktop file : the plain name it gets in the command bar
-renamed_apps=(firefox-esr:Firefox foot:Terminal thunar:Files org.xfce.mousepad:Editor)
+renamed_apps=(firefox-esr:Firefox foot:Terminal thunar:Files)
 
 changed=$(mktemp)
 trap 'rm -f "$changed"' EXIT

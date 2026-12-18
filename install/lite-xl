@@ -1,0 +1,40 @@
+#!/bin/bash
+# Installs Lite XL, the code editor, into a system. It isn't packaged by Debian, so it comes from
+# its GitHub release, checked against a known checksum. The image build and a system migration
+# both run this.
+#
+#   install/lite-xl [ROOT] [CACHE]   ROOT defaults to /; CACHE keeps the download between builds
+set -euo pipefail
+
+version=2.1.8
+sha256=64b8ddf77cb8762c3a274b37db98f3af0859d64cbab86ab47dc9ddbcb2a8cf04
+url=https://github.com/lite-xl/lite-xl/releases/download/v$version/lite-xl-v$version-addons-linux-x86_64-portable.tar.gz
+
+root=${1:-/}
+cache=${2:-}
+dest=$root/usr/lib/tern/lite-xl
+
+if [[ $(cat "$dest/version" 2> /dev/null) == "$version" ]]; then
+  exit 0
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+archive=${cache:-$work}/lite-xl-$version.tar.gz
+if [[ ! -e $archive ]]; then
+  echo "   Downloading Lite XL $version"
+  curl -fsSL --retry 3 -o "$archive.part" "$url"
+  mv "$archive.part" "$archive"
+fi
+if ! echo "$sha256  $archive" | sha256sum -c --quiet; then
+  rm -f "$archive"
+  echo "error: the Lite XL download doesn't match its checksum" >&2
+  exit 1
+fi
+
+tar xzf "$archive" -C "$work"
+rm -rf "${dest:?}"
+mkdir -p "$dest"
+cp -r "$work/lite-xl/." "$dest/"
+chown -R root:root "$dest"
+echo "$version" > "$dest/version"

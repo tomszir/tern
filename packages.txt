@@ -16,4 +16,4 @@ python3 python3-gi python3-gi-cairo python3-pampy gir1.2-gtk-3.0 gir1.2-gtklayer
 # --- looks
 adwaita-icon-theme gtk-update-icon-cache libglib2.0-bin librsvg2-common fonts-noto-core fonts-noto-color-emoji gtk2-engines-pixbuf-
 # --- apps
-firefox-esr webext-ublock-origin-firefox thunar xfconf thunar-volman thunar-archive-plugin xarchiver tumbler gvfs udisks2 mousepad micro imv mpv zathura zathura-pdf-poppler btop fastfetch git
+firefox-esr webext-ublock-origin-firefox thunar xfconf thunar-volman thunar-archive-plugin xarchiver tumbler gvfs udisks2 micro imv mpv zathura zathura-pdf-poppler btop fastfetch git

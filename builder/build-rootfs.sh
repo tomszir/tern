@@ -83,6 +83,7 @@ image_only() {
   rsync -rlp --chown=root:root "$cache/swayfx/" "$cache/fuzzel/" "$root/"
   rsync -r --chown=root:root "$cache/adw/" "$root/usr/share/themes/"
   install -Dm644 -t "$root/usr/share/fonts/truetype/tern" "$cache/nerd/SymbolsNerdFontMono-Regular.ttf"
+  /t/install/lite-xl "$root" "$cache"
   in_root dpkg-divert --quiet --local --no-rename --add /usr/lib/os-release
   ln -sfn ../usr/lib/os-release "$root/etc/os-release"
 }

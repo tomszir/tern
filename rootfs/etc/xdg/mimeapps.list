@@ -1,6 +1,6 @@
 [Default Applications]
 inode/directory=thunar.desktop
-text/plain=org.xfce.mousepad.desktop
+text/plain=tern-editor.desktop
 application/pdf=org.pwmt.zathura.desktop
 image/png=imv.desktop
 image/jpeg=imv.desktop
