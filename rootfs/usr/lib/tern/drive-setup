@@ -1,0 +1,167 @@
+#!/bin/bash
+# The part of `tern drives` that needs root. It only acts on what it is given, after tern drives
+# has asked; the disk Tern runs from (or the USB stick it started from) is always refused.
+#
+#   drive-setup protected             print the disks Tern runs from (needs no root)
+#   drive-setup keep UUID NAME USER   open it at /media/NAME from now on, also after a restart
+#   drive-setup forget UUID           stop doing that
+#   drive-setup eject DISK            let go of every part of DISK (like sda) and power it off
+#   drive-setup format DISK FS NAME   erase DISK into one partition, FS ext4 or exfat; prints its UUID
+set -euo pipefail
+
+fstab=/etc/fstab
+mark='# tern drives:'
+
+die() {
+  echo "drive-setup: $*" >&2
+  exit 2
+}
+
+# The disk behind a mounted folder: its parent for a partition, itself for a whole disk.
+disk_of() {
+  local source
+  source=$(findmnt -no SOURCE "$1" 2> /dev/null) || return 0
+  [[ $source == /dev/* ]] || return 0
+  lsblk -no PKNAME "$source" 2> /dev/null | head -1 | grep . || basename "$source"
+}
+
+protected() {
+  disk_of /
+  disk_of /boot/efi
+  disk_of /run/live/medium
+}
+
+check_disk() {
+  [[ $1 =~ ^(sd[a-z]+|mmcblk[0-9]+|nvme[0-9]+n[0-9]+)$ ]] || die "not a disk name: $1"
+  [[ $(lsblk -dno TYPE "/dev/$1" 2> /dev/null) == disk ]] || die "there is no disk $1"
+  if protected | grep -qx "$1"; then
+    die "Tern runs from $1"
+  fi
+}
+
+check_name() {
+  [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$ ]] || die "names are up to 16 letters, digits, - and _: $1"
+}
+
+unit() { systemd-escape --path --suffix="$2" "$1"; }
+
+# Unmount wherever a device is mounted. findmnt fails when it is nowhere, which is fine here.
+unmount() {
+  local target
+  while read -r target; do
+    umount "$target"
+  done < <(findmnt -rno TARGET -S "$1" || true)
+}
+
+forget() {
+  local uuid=$1 dir
+  dir=$(awk -v id="UUID=$uuid" '$1 == id { print $2 }' "$fstab")
+  [[ $dir ]] || return 0
+  systemctl stop "$(unit "$dir" automount)" "$(unit "$dir" mount)" 2> /dev/null || true
+  # Our line and the comment that marks it as ours, nothing else.
+  awk -v id="UUID=$uuid" -v mark="$mark" '
+    index($0, mark) == 1 { held = $0; next }
+    $1 == id { held = ""; next }
+    { if (held != "") print held; held = ""; print }
+    END { if (held != "") print held }
+  ' "$fstab" > "$fstab.tern" && mv "$fstab.tern" "$fstab"
+  systemctl daemon-reload
+  rmdir "$dir" 2> /dev/null || true
+}
+
+keep() {
+  local uuid=$1 name=$2 user=$3 dev fs opts pass uid gid dir
+  check_name "$name"
+  [[ $uuid =~ ^[A-Za-z0-9-]+$ ]] || die "not a UUID: $uuid"
+  dev=$(blkid -U "$uuid") || die "no drive has the UUID $uuid"
+  if protected | grep -qx "$(lsblk -no PKNAME "$dev" | head -1)"; then
+    die "Tern runs from that disk"
+  fi
+  uid=$(id -u "$user") gid=$(id -g "$user")
+  fs=$(blkid -s TYPE -o value "$dev")
+  # Let go two minutes after the last use, and don't hold up start-up when the dock is away.
+  opts="nofail,noatime,x-systemd.automount,x-systemd.idle-timeout=2min,x-systemd.device-timeout=5s,x-gvfs-show,x-gvfs-name=$name"
+  case $fs in
+    ext4 | ext3 | ext2 | btrfs | xfs) pass=2 ;;
+    exfat | vfat) opts+=",uid=$uid,gid=$gid,umask=022" pass=0 ;;
+    ntfs) fs=ntfs3 opts+=",uid=$uid,gid=$gid,umask=022" pass=0 ;;
+    *) die "a ${fs:-blank} drive can't be kept connected" ;;
+  esac
+  dir=/media/$name
+  if awk '{ print $2 }' "$fstab" | grep -qx "$dir"; then
+    die "$dir is taken; pick another name"
+  fi
+  forget "$uuid"
+  unmount "$dev"
+  mkdir -p "$dir"
+  printf '%s %s\nUUID=%s %s %s %s 0 %s\n' "$mark" "$name" "$uuid" "$dir" "$fs" "$opts" "$pass" >> "$fstab"
+  systemctl daemon-reload
+  systemctl restart "$(unit "$dir" automount)"
+  # A new Linux drive's top folder belongs to root, so the person couldn't put anything there.
+  if [[ $pass == 2 && $(stat -c %u "$dir/.") == 0 ]]; then
+    chown "$uid:$gid" "$dir/."
+  fi
+}
+
+eject() {
+  local disk=$1 part
+  check_disk "$disk"
+  for part in $(lsblk -nrpo NAME "/dev/$disk"); do
+    unmount "$part"
+  done
+  udisksctl power-off -b "/dev/$disk" --no-user-interaction
+}
+
+format() {
+  local disk=$1 fs=$2 name=$3 type part uuid
+  check_disk "$disk"
+  check_name "$name"
+  case $fs in
+    ext4) type=0FC63DAF-8483-4772-8E79-3D69D8477DE4 ;;
+    exfat)
+      ((${#name} <= 11)) || die 'exFAT names are up to 11 characters'
+      type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
+      ;;
+    *) die "can't format as $fs" ;;
+  esac
+  for uuid in $(lsblk -nro UUID "/dev/$disk"); do
+    forget "$uuid"
+  done
+  for part in $(lsblk -nrpo NAME "/dev/$disk"); do
+    unmount "$part"
+  done
+  # Only the new UUID goes to stdout: the caller reads it.
+  wipefs -aq "/dev/$disk" >&2
+  printf 'label: gpt\ntype=%s, name="%s"\n' "$type" "$name" | sfdisk --quiet --wipe always "/dev/$disk" >&2
+  partprobe "/dev/$disk" > /dev/null 2>&1 || true
+  udevadm settle
+  part=$(lsblk -nrpo NAME,TYPE "/dev/$disk" | awk '$2 == "part" { print $1; exit }')
+  [[ $part ]] || die 'the new partition did not appear'
+  if [[ $fs == ext4 ]]; then
+    # A drive for files: no space set aside for root.
+    mkfs.ext4 -q -F -m 0 -L "$name" "$part" >&2
+  else
+    mkfs.exfat -q -L "$name" "$part" >&2
+  fi
+  udevadm settle
+  blkid -s UUID -o value "$part"
+}
+
+action=${1:-}
+case $action in
+  protected)
+    protected | sort -u
+    exit 0
+    ;;
+  keep | forget | eject | format) ;;
+  *)
+    sed -n '2,10s/^# \{0,1\}//p' "$0" >&2
+    exit 2
+    ;;
+esac
+[[ $(id -u) == 0 ]] || die 'needs root: run it through tern drives'
+shift
+declare -A wants=([keep]=3 [forget]=1 [eject]=1 [format]=3)
+(($# == ${wants[$action]})) || die "$action takes ${wants[$action]} arguments"
+# Called plainly, not in an || or if, so that set -e still stops at the first failed step.
+"$action" "$@"

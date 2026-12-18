@@ -1,0 +1,232 @@
+#!/bin/bash
+# Drives: open, keep connected, safely remove or erase the ones Tern doesn't run from
+#
+#   tern drives         choose a drive, then what to do with it
+#   tern drives --any   exit 0 when there is a drive to show (the welcome screen asks)
+# No strict mode: like the installer, every step handles its own failure.
+
+. ~/.config/tern/current/shell.sh
+helper=/usr/lib/tern/drive-setup
+
+title() {
+  clear
+  echo
+  gum style --foreground "$TERN_ACCENT" --bold --margin '0 3' "$1"
+  if [ "$2" ]; then
+    gum style --foreground "$TERN_DIM" --margin '0 3' --width 78 "$2"
+  fi
+  echo
+}
+
+say() {
+  echo
+  gum style --margin '0 3' --width 78 "$1"
+  echo
+  read -rsn1 -p '   Press any key to go on.'
+}
+
+choose() {
+  gum choose --height $(($# + 4)) --no-show-help --cursor ' › ' --header '' "$@"
+}
+
+as_root() {
+  sudo -p '   Your password › ' "$helper" "$@"
+}
+
+gb() {
+  awk -v b="$1" 'BEGIN { g = b / 1e9; printf(g >= 10 ? "%d GB" : "%.1f GB", g) }'
+}
+
+# What a person would call the disk.
+where() {
+  local disk=$1 tran rm model
+  tran=$(lsblk -dno TRAN "/dev/$disk" | xargs)
+  rm=$(lsblk -dno RM "/dev/$disk" | xargs)
+  model=$(lsblk -dno MODEL "/dev/$disk" | xargs)
+  case $(cat "/sys/block/$disk/device/type" 2> /dev/null),$tran,$rm in
+    MMC,*) echo 'Built-in storage' ;;
+    SD,*) echo 'microSD card' ;;
+    *,usb,0) echo "Hard drive on USB or the dock${model:+ ($model)}" ;;
+    *,usb,*) echo "USB stick${model:+ ($model)}" ;;
+    *) echo "${model:-Drive}" ;;
+  esac
+}
+
+kept_at() {
+  [ "$1" ] && awk -v id="UUID=$1" '$1 == id { print $2 }' /etc/fstab
+}
+
+# One row per filesystem on every disk Tern doesn't run from, and one per blank disk.
+# Each row maps to "disk|path|uuid|fstype|label|size".
+declare -A row_of
+rows=()
+scan() {
+  row_of=()
+  rows=()
+  local protected disk disk_size size path fs label uuid row state free kept at
+  protected=$("$helper" protected)
+  while read -r disk disk_size; do
+    case $disk in zram* | loop* | sr* | fd* | *boot[0-9] | *rpmb) continue ;; esac
+    grep -qx "$disk" <<< "$protected" && continue
+    [ "$disk_size" -gt 0 ] || continue
+    local found=
+    # JSON, because plain lsblk output leaves empty columns blank and read would shift the rest.
+    while IFS="|" read -r path _ fs uuid size label; do
+      [ "$fs" ] || continue
+      [ "$fs" = swap ] && continue
+      found=1
+      kept=$(kept_at "$uuid")
+      if [ "$kept" ]; then
+        state="opens as $(basename "$kept")"
+      elif at=$(findmnt -rno TARGET -S "$path" | head -1) && [ "$at" ]; then
+        free=$(df -B1 --output=avail "$at" | tail -1)
+        state="open, $(gb "$free") free"
+      else
+        state=$fs
+      fi
+      row="$(where "$disk") · ${label:-no name} · $(gb "$size") · $state"
+      row_of[$row]="$disk|$path|$uuid|$fs|$label|$size"
+      rows+=("$row")
+    done < <(lsblk -bJ -o PATH,TYPE,FSTYPE,UUID,SIZE,LABEL "/dev/$disk" |
+      jq -r '.blockdevices[] | recurse(.children[]?) | [.path, .type, .fstype // "", .uuid // "", .size, .label // ""] | join("|")')
+    if [ -z "$found" ]; then
+      row="$(where "$disk") · blank · $(gb "$disk_size")"
+      row_of[$row]="$disk|/dev/$disk||||$disk_size"
+      rows+=("$row")
+    fi
+  done < <(lsblk -bdnro NAME,SIZE)
+}
+
+open_in_files() {
+  local path=$1 uuid=$2 dir
+  dir=$(kept_at "$uuid")
+  if [ -z "$dir" ]; then
+    dir=$(findmnt -rno TARGET -S "$path" | head -1)
+  fi
+  if [ -z "$dir" ]; then
+    dir=$(udisksctl mount -b "$path" --no-user-interaction 2>&1 | sed -n 's/^Mounted .* at \(.*\)$/\1/p')
+    dir=${dir%.}
+  fi
+  if [ -z "$dir" ]; then
+    say "It wouldn't open. It may need checking on the computer it came from."
+    return
+  fi
+  setsid -f thunar "$dir" > /dev/null 2>&1
+}
+
+keep_connected() {
+  local uuid=$1 label=$2 name
+  title 'Keep it connected' 'It opens in Files under this name whenever it is plugged in or docked, also after a restart. Tern lets go of it two minutes after you last use it, so close its files before undocking.'
+  while :; do
+    name=$(gum input --prompt '   Name  › ' --placeholder '' --value "${label:-Storage}" --char-limit 16) || return
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] && break
+    gum style --foreground "$TERN_ACCENT" --margin '0 3' 'Letters, digits, - and _ only.'
+  done
+  if as_root keep "$uuid" "$name" "$USER"; then
+    say "Done. It is $name in Files."
+  else
+    say 'That did not work; the message above says why.'
+  fi
+}
+
+erase() {
+  local disk=$1 size what kind name uuid
+  size=$(lsblk -bdno SIZE "/dev/$disk")
+  what=$(where "$disk")
+  local contents
+  contents=$(lsblk -nro FSTYPE,LABEL "/dev/$disk" | awk 'NF { printf "%s%s", sep, ($2 ? $2 " (" $1 ")" : $1); sep = ", " }')
+  title 'Erase the whole drive?' "$what: everything on it is deleted, all $(gb "$size")${contents:+, holding $contents}. This can't be undone. Copy anything you want to keep first."
+  kind=$(choose 'For Tern and Linux (ext4, best on this tablet)' 'Also for Windows and Mac (exFAT)' 'Cancel') || return
+  case $kind in
+    For*) kind=ext4 ;;
+    Also*) kind=exfat ;;
+    *) return ;;
+  esac
+  while :; do
+    name=$(gum input --prompt '   Name  › ' --placeholder '' --value Storage --char-limit "$([ $kind = exfat ] && echo 11 || echo 16)") || return
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] && break
+    gum style --foreground "$TERN_ACCENT" --margin '0 3' 'Letters, digits, - and _ only.'
+  done
+  echo
+  confirmation=$(gum input --prompt '   Type ERASE to erase it  › ' --placeholder '') || return
+  if [ "$confirmation" != ERASE ]; then
+    say 'Nothing was erased.'
+    return
+  fi
+  echo
+  gum style --margin '0 3' 'Erasing…'
+  if ! uuid=$(as_root format "$disk" "$kind" "$name"); then
+    say 'Erasing stopped; the message above says why.'
+    return
+  fi
+  title "Erased. Keep $name connected?" 'Then it opens in Files whenever it is plugged in or docked.'
+  if [ "$(choose 'Yes' 'Not now')" = Yes ]; then
+    if as_root keep "$uuid" "$name" "$USER"; then
+      say "Done. It is $name in Files."
+    else
+      say 'That did not work; the message above says why.'
+    fi
+  fi
+}
+
+act_on() {
+  local disk path uuid fs label size dir actions
+  IFS='|' read -r disk path uuid fs label size <<< "${row_of[$1]}"
+  dir=$(kept_at "$uuid")
+  actions=()
+  if [ "$fs" ]; then
+    actions+=('Open in Files')
+    if [ "$dir" ]; then
+      actions+=('Stop keeping it connected')
+    else
+      case $fs in ext? | btrfs | xfs | exfat | vfat | ntfs) actions+=('Keep it connected') ;; esac
+    fi
+  fi
+  if [ "$(lsblk -dno TRAN "/dev/$disk")" = usb ]; then
+    actions+=('Safely remove')
+  fi
+  actions+=('Erase the whole drive…' 'Back')
+  title "$1"
+  case $(choose "${actions[@]}") in
+    Open*) open_in_files "$path" "$uuid" ;;
+    Keep*) keep_connected "$uuid" "$label" ;;
+    Stop*)
+      if as_root forget "$uuid"; then
+        say 'It no longer opens by itself. Its files are untouched.'
+      fi
+      ;;
+    Safely*)
+      if [ "$dir" ]; then
+        as_root eject "$disk"
+      else
+        for part in $(lsblk -nrpo NAME "/dev/$disk"); do
+          findmnt -rno TARGET -S "$part" > /dev/null && udisksctl unmount -b "$part" --no-user-interaction > /dev/null
+        done
+        udisksctl power-off -b "/dev/$disk" --no-user-interaction
+      fi && say 'It can be unplugged now.'
+      ;;
+    Erase*) erase "$disk" ;;
+  esac
+}
+
+scan
+if [ "$1" = --any ]; then
+  [ ${#rows[@]} -gt 0 ]
+  exit
+fi
+
+while :; do
+  scan
+  if [ ${#rows[@]} -eq 0 ]; then
+    title 'Drives' 'No other drive is connected. Dock the keyboard or plug one in, then look again.'
+    [ "$(choose 'Look again' 'Close')" = 'Look again' ] && continue
+    exit 0
+  fi
+  title 'Drives' 'Everything connected besides the disk Tern runs from.'
+  pick=$(choose "${rows[@]}" 'Look again' 'Close') || exit 0
+  case $pick in
+    'Look again') continue ;;
+    Close) exit 0 ;;
+    *) act_on "$pick" ;;
+  esac
+done
