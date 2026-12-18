@@ -1,0 +1,17 @@
+# Lint and format settings for the Python in this repo. Nothing here is a package:
+# the tools run on Debian's own python3 (3.13), so ruff targets that.
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "I", "PLC", "PLE", "PLW", "RUF"]
+ignore = [
+  "PLC0415", # GTK and helpers are imported late on purpose: start-up time on a 1.3 GHz Atom
+  "PLW2901", # reassigning a loop variable after cleaning it is clearer than a second name
+  "RUF001",  # typographic quotes and ellipses are wanted in user-facing text
+  "RUF003",
+]
+
+[tool.ruff.format]
+quote-style = "double"

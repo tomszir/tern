@@ -1,0 +1,8 @@
+# Downloads, compiled programs and the build's work files: ./build.sh recreates them
+/cache/
+
+# Built images
+/out/
+
+# Python byte code from running the tools locally
+__pycache__/

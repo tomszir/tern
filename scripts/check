@@ -1,0 +1,63 @@
+#!/bin/bash
+# The gate: shellcheck, shfmt and ruff over every script, plus the commit-message checker's tests.
+# CI runs it, and so does `mise run check`.
+#
+#   scripts/check         report problems
+#   scripts/check --fix   format in place, then report what is left
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+
+fix=
+case ${1:-} in
+  --fix) fix=1 ;;
+  '') ;;
+  *)
+    sed -n '2,7s/^# \{0,1\}//p' "$0"
+    exit 2
+    ;;
+esac
+
+# Scripts are found by their first line, since most of them have no extension; Python modules by .py.
+shell=() python=()
+while IFS= read -r f; do
+  if [[ $f == *.py ]]; then
+    python+=("$f")
+    continue
+  fi
+  read -r first < "$f" || continue
+  case $first in
+    '#!/bin/bash'* | '#!/bin/sh'* | '#!/usr/bin/env bash'*) shell+=("$f") ;;
+    '#!/usr/bin/python3'* | '#!/usr/bin/env python3'*) python+=("$f") ;;
+  esac
+done < <(git ls-files --cached --others --exclude-standard | grep -v '^assets/')
+# Shell that has no #! line: sourced files
+shell+=(rootfs/etc/skel/.bashrc rootfs/etc/skel/.profile rootfs/usr/share/tern/templates/shell.sh)
+
+status=0
+step() { printf '\n== %s\n' "$1"; }
+run() { "$@" || status=1; }
+
+step "shfmt (${#shell[@]} files)"
+if [[ $fix ]]; then shfmt -w -i 2 -ci -sr "${shell[@]}"; fi
+run shfmt -d -i 2 -ci -sr "${shell[@]}"
+
+step 'shellcheck'
+run shellcheck "${shell[@]}"
+
+step "ruff (${#python[@]} files)"
+if [[ $fix ]]; then
+  ruff format -q "${python[@]}"
+  ruff check -q --fix "${python[@]}" || true
+fi
+run ruff format --check -q "${python[@]}"
+run ruff check -q "${python[@]}"
+
+step 'commit-message checker'
+run python3 -I scripts/check-commit-msg.py --self-test
+
+if ((status)); then
+  printf '\nProblems above.\n'
+else
+  printf '\nAll clean.\n'
+fi
+exit "$status"

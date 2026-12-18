@@ -1,0 +1,3 @@
+# Scripts source files that only exist on the running system (~/.config/tern/current/shell.sh).
+disable=SC1090,SC1091
+external-sources=true

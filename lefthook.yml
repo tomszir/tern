@@ -1,0 +1,14 @@
+# Git hooks (`mise run setup` installs them): formatting on what's staged, and the commit message format.
+pre-commit:
+  jobs:
+    - name: ruff format
+      glob: "*.py"
+      run: ruff format -q {staged_files}
+      stage_fixed: true
+    - name: check
+      run: scripts/check
+
+commit-msg:
+  jobs:
+    - name: conventional commit, no AI attribution
+      run: python3 -I scripts/check-commit-msg.py {1}
