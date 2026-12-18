@@ -1,10 +1,11 @@
-"""Shared pieces of Tern's own tools: themes, templates and a tiny Sway IPC client.
+"""Shared pieces of Tern's own tools: themes, templates, a tiny Sway IPC client and a virtual keyboard.
 
 A theme is a folder with a theme.toml (its palette); templates are files with {{key}} placeholders
 that render() fills in from a palette. door, panel and the tern commands all import this, so it keeps
 to the standard library.
 """
 
+import fcntl
 import json
 import os
 import pathlib
@@ -17,6 +18,9 @@ SYSTEM = pathlib.Path("/usr/share/tern")
 CONFIG = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config") / "tern"
 RUNTIME = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "tern"
 DEFAULT = "tern"
+# Keys `tern press` knows, as Linux key codes.
+KEYS = {"ctrl": 29, "shift": 42, "alt": 56, "insert": 110}
+PRESS_FIFO = RUNTIME / "press.fifo"
 
 
 def theme_dir(name):
@@ -198,3 +202,43 @@ def builtin_output(outputs):
     """The tablet's own screen, or the first active one."""
     live = [o for o in outputs if o.get("active")]
     return next((o for o in live if o["name"].startswith(("eDP", "DSI", "LVDS"))), live[0] if live else None)
+
+
+class VirtualKeyboard:
+    """A keyboard in the kernel (uinput) that Tern types on.
+
+    Sway treats it like a real one, with the same layout, so every app takes its keys the way it
+    takes a person's. Opening /dev/uinput needs the rule in /etc/udev/rules.d/70-tern-uinput.rules.
+    """
+
+    EV_SYN, EV_KEY = 0, 1
+    UI_SET_EVBIT, UI_SET_KEYBIT = 0x40045564, 0x40045565
+    UI_DEV_CREATE, UI_DEV_DESTROY = 0x5501, 0x5502
+    BUS_VIRTUAL = 0x06
+
+    def __init__(self):
+        self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        fcntl.ioctl(self.fd, self.UI_SET_EVBIT, self.EV_KEY)
+        for code in KEYS.values():
+            fcntl.ioctl(self.fd, self.UI_SET_KEYBIT, code)
+        # struct uinput_user_dev: name, input_id, ff_effects_max, then four tables for absolute axes
+        setup = struct.pack("80sHHHHI", b"Tern keys", self.BUS_VIRTUAL, 0, 0, 1, 0) + bytes(4 * 64 * 4)
+        os.write(self.fd, setup)
+        fcntl.ioctl(self.fd, self.UI_DEV_CREATE)
+
+    def _send(self, kind, code, value):
+        os.write(self.fd, struct.pack("llHHi", 0, 0, kind, code, value))
+
+    def press(self, combo):
+        """Press a combination like ctrl+insert: the keys go down in order and come up in reverse."""
+        codes = [KEYS[key] for key in combo.split("+")]
+        for code in codes:
+            self._send(self.EV_KEY, code, 1)
+            self._send(self.EV_SYN, 0, 0)
+        for code in reversed(codes):
+            self._send(self.EV_KEY, code, 0)
+            self._send(self.EV_SYN, 0, 0)
+
+    def close(self):
+        fcntl.ioctl(self.fd, self.UI_DEV_DESTROY)
+        os.close(self.fd)

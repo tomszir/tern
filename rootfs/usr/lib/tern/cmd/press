@@ -1,0 +1,52 @@
+#!/usr/bin/python3 -I
+# Press keys in the focused app, as if typed (Super+C and Super+V use it)
+"""tern press: type a key combination into whatever has focus.
+
+    tern press COMBO      keys joined by +, like ctrl+insert. It knows ctrl, shift, alt and insert.
+
+tern daemon keeps a keyboard ready, so this only hands the combination over. Without the daemon it
+makes a keyboard of its own, which Sway takes a moment to start listening to.
+"""
+
+import errno
+import os
+import sys
+import time
+
+sys.path.insert(0, "/usr/lib/tern")
+from ternlib import KEYS, PRESS_FIFO, VirtualKeyboard
+
+
+def hand_over(combo):
+    """Give the combination to the daemon. False when no daemon is listening."""
+    try:
+        fd = os.open(PRESS_FIFO, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError as error:
+        if error.errno in (errno.ENXIO, errno.ENOENT):
+            return False
+        raise
+    os.write(fd, f"{combo}\n".encode())
+    os.close(fd)
+    return True
+
+
+def main(args):
+    combo = args[0].lower() if len(args) == 1 else ""
+    if not combo or not all(key in KEYS for key in combo.split("+")):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    if hand_over(combo):
+        return 0
+    try:
+        keyboard = VirtualKeyboard()
+    except OSError:
+        print("tern press: the virtual keyboard isn't allowed yet. Restart once and it will be.", file=sys.stderr)
+        return 1
+    time.sleep(0.3)  # until Sway has noticed the new keyboard
+    keyboard.press(combo)
+    time.sleep(0.05)
+    keyboard.close()
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

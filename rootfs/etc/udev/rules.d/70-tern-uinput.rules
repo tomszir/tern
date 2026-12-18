@@ -1,0 +1,2 @@
+# Lets the person at the screen, and nobody else, type through a virtual keyboard: tern press (Super+C, Super+V).
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

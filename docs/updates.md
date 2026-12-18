@@ -30,7 +30,7 @@ One-time changes for systems and accounts that already exist, like Omarchy's.
 
 - `migrations/system/NAME.sh` runs once per system, as root, during `tern update`. Done ones are recorded in `/var/lib/tern/migrations`.
 - `migrations/user/NAME.sh` runs once per account, as that user in their home folder, at login and after `tern update`. Done ones are recorded in `~/.local/state/tern/migrations`.
-- Name them `YYYYMMDD-what-it-does.sh`; they run in name order. They run with `bash -euo pipefail`. A failure stops the run, and the migration is tried again next time.
+- Name them `YYYYMMDD-what-it-does.sh`; they run in name order. Start them with `# shellcheck shell=bash` so the check gate knows what they are. They run with `bash -euo pipefail`. A failure stops the run, and the migration is tried again next time.
 - New systems and new accounts start with every existing migration marked done: the image already contains the result, and `/etc/skel` carries the user marks.
 - Write them to be safe to run on a system that already has the change.
 
@@ -38,6 +38,7 @@ A user migration is needed whenever a default in `rootfs/etc/skel` changes in a 
 
 ```sh
 # migrations/user/20270110-bar-update-arrow.sh
+# shellcheck shell=bash
 # The bar gets the update arrow.
 config=~/.config/waybar/config.jsonc
 [[ -e $config ]] || exit 0

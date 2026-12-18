@@ -24,6 +24,11 @@ while IFS= read -r f; do
     python+=("$f")
     continue
   fi
+  # Migrations are .sh files with no #! line; bash runs them.
+  if [[ $f == *.sh ]]; then
+    shell+=("$f")
+    continue
+  fi
   read -r first < "$f" || continue
   case $first in
     '#!/bin/bash'* | '#!/bin/sh'* | '#!/usr/bin/env bash'*) shell+=("$f") ;;
