@@ -1,6 +1,6 @@
 # --- base
 systemd systemd-sysv systemd-timesyncd systemd-zram-generator dbus dbus-user-session udev init apt apt-utils sudo locales tzdata console-setup keyboard-configuration kbd
-bash-completion cabextract less nano- man-db curl ca-certificates gnupg- file zip unzip xz-utils zstd bzip2 procps psmisc iproute2 iputils-ping pciutils usbutils kmod whiptail- rfkill e2fsprogs dosfstools fdisk parted rsync logrotate libpam-systemd polkitd pkexec earlyoom libnss-myhostname
+bash-completion cabextract less nano- man-db curl ca-certificates gnupg- file zip unzip xz-utils zstd bzip2 procps psmisc iproute2 iputils-ping pciutils usbutils kmod whiptail- rfkill e2fsprogs dosfstools exfatprogs fdisk parted rsync logrotate libpam-systemd polkitd pkexec earlyoom libnss-myhostname
 # --- boot
 linux-image-amd64 initramfs-tools live-boot live-boot-initramfs-tools squashfs-tools plymouth grub-efi-ia32 grub-efi-ia32-bin grub-efi-amd64-bin grub2-common efibootmgr
 # --- T100TA hardware

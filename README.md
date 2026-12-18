@@ -55,6 +55,7 @@ Undocking turns on tablet mode (rotation and the touch keyboard). Docking turns 
 - **Bluetooth** needs one Broadcom file that may not be redistributed. The Bluetooth panel fetches it from Microsoft and checks it (`tern bluetooth-firmware`).
 - **Sleep** uses about 2.5% battery an hour. The chip has no deeper sleep on Linux.
 - **Camera and light sensor** have no working Linux driver.
+- **The dock's hard drive** (if yours has one): **Drives** in the command bar opens it, keeps it connected as a folder in Files, or erases it. Nothing is erased without typing ERASE first. The welcome screen offers it after installing.
 
 ## Make it yours
 

@@ -37,6 +37,8 @@ while :; do
   items=('Connect to Wi-Fi' 'Choose a theme' 'Check the hardware' 'Start using Tern')
   if [ "$live" ]; then
     items=('Install Tern on this tablet' "${items[@]}")
+  elif tern drives --any; then
+    items=("${items[@]:0:3}" 'Set up the other drives' "${items[@]:3}")
   fi
   case $(gum choose --height 9 --no-show-help --cursor ' › ' --header '' "${items[@]}") in
     Install*) exec tern install ;;
@@ -46,6 +48,7 @@ while :; do
       # Pick up the new theme's colours for this menu.
       . ~/.config/tern/current/shell.sh
       ;;
+    Set*) tern drives ;;
     Check*)
       clear
       tern doctor

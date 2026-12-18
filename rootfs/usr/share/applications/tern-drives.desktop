@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Drives
+GenericName=Open, keep connected or erase drives
+Keywords=disk;hard drive;USB;dock;format;erase;mount;storage;
+Exec=foot --app-id=tern-float --title=Drives tern drives
+Icon=drive-harddisk
+Categories=Settings;
