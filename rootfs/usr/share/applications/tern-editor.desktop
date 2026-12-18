@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Editor
+GenericName=Code editor
+Comment=Edit text and code, with a file tree and tabs
+Keywords=Lite XL;code;text;notes;programming;
+Exec=lite-xl %F
+Icon=accessories-text-editor
+Terminal=false
+StartupWMClass=lite-xl
+Categories=Utility;TextEditor;Development;
+MimeType=text/plain;text/markdown;text/x-markdown;text/x-python;text/x-python3;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-java;text/rust;text/javascript;application/javascript;application/json;application/x-shellscript;text/x-shellscript;text/x-lua;text/css;text/html;text/xml;application/xml;application/toml;text/x-toml;application/x-yaml;text/x-log;text/x-readme;

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Lite XL, the code editor (installed by install/lite-xl). Wayland first, XWayland if that fails.
+SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-wayland,x11} exec /usr/lib/tern/lite-xl/lite-xl "$@"

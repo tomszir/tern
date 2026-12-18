@@ -1,0 +1,39 @@
+-- Lite XL's colours, made from the Tern theme. Change the theme with `tern theme`, not here.
+local style = require "core.style"
+local common = require "core.common"
+
+style.background = { common.color "{{bg}}" }
+style.background2 = { common.color "{{bg2}}" }
+style.background3 = { common.color "{{bg2}}" }
+style.text = { common.color "{{fg~dim@0.4}}" }
+style.caret = { common.color "{{accent}}" }
+style.accent = { common.color "{{fg}}" }
+style.dim = { common.color "{{line~dim@0.4}}" }
+style.divider = { common.color "{{line}}" }
+style.selection = { common.color "{{bg~sel@0.35}}" }
+style.line_number = { common.color "{{line~dim@0.3}}" }
+style.line_number2 = { common.color "{{accent}}" }
+style.line_highlight = { common.color "{{bg2}}" }
+style.scrollbar = { common.color "{{bg3}}" }
+style.scrollbar2 = { common.color "{{line}}" }
+style.scrollbar_track = { common.color "{{bg2}}" }
+style.nagbar = { common.color "{{sel}}" }
+style.nagbar_text = { common.color "{{selfg}}" }
+style.nagbar_dim = { common.color "rgba(0, 0, 0, 0.45)" }
+style.drag_overlay = { common.color "rgba(255, 255, 255, 0.1)" }
+style.drag_overlay_tab = { common.color "{{accent}}" }
+style.good = { common.color "{{green}}" }
+style.warn = { common.color "{{yellow}}" }
+style.error = { common.color "{{red}}" }
+style.modified = { common.color "{{warm}}" }
+
+style.syntax["normal"] = { common.color "{{fg}}" }
+style.syntax["symbol"] = { common.color "{{fg}}" }
+style.syntax["comment"] = { common.color "{{dim}}" }
+style.syntax["keyword"] = { common.color "{{accent}}" }
+style.syntax["keyword2"] = { common.color "{{magenta}}" }
+style.syntax["number"] = { common.color "{{warm}}" }
+style.syntax["literal"] = { common.color "{{warm}}" }
+style.syntax["string"] = { common.color "{{green}}" }
+style.syntax["operator"] = { common.color "{{cyan}}" }
+style.syntax["function"] = { common.color "{{sea}}" }
