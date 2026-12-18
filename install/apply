@@ -118,7 +118,7 @@ PY
   local marks=$root/etc/skel/.local/state/tern/migrations migration
   mkdir -p "$marks"
   for migration in "$src"/migrations/user/*.sh; do
-    [[ -e $migration ]] && touch "$marks/$(basename "$migration")"
+    if [[ -e $migration ]]; then touch "$marks/$(basename "$migration")"; fi
   done
 
   local art=$src/assets/art wall

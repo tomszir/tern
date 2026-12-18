@@ -89,22 +89,27 @@ image_only() {
 
 # The source of `tern update`: a clone of this repo at the commit being built.
 source_clone() {
-  if ! git -C /t rev-parse --git-dir > /dev/null 2>&1; then
+  # The checkout belongs to the person building, not to root in this container. Git drops
+  # -c settings for the other end of a local clone, so this goes in a config file instead.
+  local trust=/work/gitconfig
+  printf '[safe]\n\tdirectory = *\n' > "$trust"
+  local git=(env GIT_CONFIG_GLOBAL="$trust" git)
+  if ! "${git[@]}" -C /t rev-parse --git-dir > /dev/null 2>&1; then
     echo 'warning: not a git checkout, so the image cannot update itself' >&2
     return
   fi
-  if [[ $(git -c safe.directory='*' -C /t status --porcelain) ]]; then
+  if [[ $("${git[@]}" -C /t status --porcelain) ]]; then
     echo 'warning: uncommitted changes are in the image, but its /opt/tern is the last commit' >&2
   fi
   rm -rf "${root:?}/opt/tern"
-  git -c safe.directory='*' clone --quiet --depth 1 "file:///t" "$root/opt/tern"
+  "${git[@]}" clone --quiet --depth 1 "file:///t" "$root/opt/tern"
   git -C "$root/opt/tern" remote set-url origin https://github.com/tomszir/tern.git
   chown -R root:root "$root/opt/tern"
   # A fresh system already has what every migration so far would do.
   install -d "$root/var/lib/tern/migrations"
   local migration
   for migration in /t/migrations/system/*.sh; do
-    [[ -e $migration ]] && touch "$root/var/lib/tern/migrations/$(basename "$migration")"
+    if [[ -e $migration ]]; then touch "$root/var/lib/tern/migrations/$(basename "$migration")"; fi
   done
 }
 
